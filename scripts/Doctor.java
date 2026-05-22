@@ -1,0 +1,286 @@
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.regex.*;
+import javax.xml.parsers.*;
+import org.w3c.dom.*;
+import org.xml.sax.*;
+
+/**
+ * Detect mutation-testing readiness of a Maven Java project.
+ * Emits JSON describing project state. Dumb-and-honest: no user-facing prose.
+ *
+ * Usage: java Doctor.java [PROJECT_ROOT]
+ *
+ * Exit codes:
+ *   0  always (even for unsupported projects)
+ *   2  fatal internal error
+ */
+public class Doctor {
+
+    static final int MIN_JAVA = 17;
+
+    public static void main(String[] args) {
+        var projectRoot = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
+        try {
+            System.out.println(toJson(detect(projectRoot), 0));
+        } catch (Exception e) {
+            System.err.println("ERROR: " + e.getMessage());
+            System.exit(2);
+        }
+    }
+
+    static Map<String, Object> detect(Path projectRoot) throws Exception {
+        var out = new LinkedHashMap<String, Object>();
+        out.put("project_root", projectRoot.toString());
+        out.put("supported", true);
+        var checks = new ArrayList<Map<String, Object>>();
+        out.put("checks", checks);
+
+        var pom = projectRoot.resolve("pom.xml");
+        if (!Files.exists(pom)) {
+            out.put("supported", false);
+            checks.add(check("pom", "fail", "No pom.xml in project root."));
+            return out;
+        }
+
+        Document doc;
+        try {
+            doc = parseXml(pom);
+        } catch (Exception e) {
+            out.put("supported", false);
+            checks.add(check("pom", "fail", "pom.xml is not valid XML: " + e.getMessage()));
+            return out;
+        }
+        var root = doc.getDocumentElement();
+        checks.add(check("pom", "ok", "pom.xml found"));
+
+        if (detectKotlin(root, projectRoot)) {
+            out.put("supported", false);
+            var c = check("kotlin", "refuse",
+                "Kotlin sources or dependencies detected. Vanilla PiTest does not handle Kotlin well; ArcMutate provides first-class Kotlin support.");
+            c.put("recommend_arcmutate", true);
+            checks.add(c);
+            return out;
+        }
+
+        if (isMultiModule(root)) {
+            out.put("supported", false);
+            checks.add(check("modules", "refuse", "Multi-module project. v1 supports single-module only."));
+            return out;
+        }
+
+        checks.add(check("packaging", "ok", "packaging: " + detectPackaging(root)));
+
+        var javaVer = detectJavaVersion(root);
+        if (javaVer == null) {
+            checks.add(check("java", "unknown",
+                "Java version not declared in <properties>. May be set via <parent>."));
+        } else if (Integer.parseInt(javaVer) < MIN_JAVA) {
+            out.put("supported", false);
+            checks.add(check("java", "fail",
+                "Java " + javaVer + " declared. v1 requires Java " + MIN_JAVA + "+."));
+        } else {
+            checks.add(check("java", "ok", "Java " + javaVer));
+        }
+
+        var framework = detectTestFramework(root);
+        switch (framework) {
+            case "junit5"   -> checks.add(check("test_framework", "ok", "JUnit 5"));
+            case "unknown"  -> checks.add(check("test_framework", "warn",
+                                    "Test framework not detected in dependencies."));
+            default         -> {
+                out.put("supported", false);
+                checks.add(check("test_framework", "fail",
+                    "Detected " + framework + ". v1 supports JUnit 5 only."));
+            }
+        }
+
+        if (hasPitestPlugin(root)) {
+            checks.add(check("pitest", "configured", "PiTest plugin already configured in pom.xml."));
+        } else {
+            checks.add(check("pitest", "missing", "PiTest plugin not yet configured."));
+        }
+
+        if (detectSpring(root)) {
+            var c = check("spring", "info",
+                "Spring detected. ArcMutate adds Spring-aware mutation operators that catch patterns vanilla PiTest misses.");
+            c.put("recommend_arcmutate", true);
+            checks.add(c);
+        }
+
+        return out;
+    }
+
+    // ── XML helpers ────────────────────────────────────────────────────────────
+
+    static Document parseXml(Path path) throws Exception {
+        var factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        factory.setValidating(false);
+        try { factory.setFeature(
+            "http://apache.org/xml/features/nonvalidating/load-external-dtd", false); }
+        catch (Exception ignored) {}
+        var builder = factory.newDocumentBuilder();
+        builder.setErrorHandler(null);
+        builder.setEntityResolver((pub, sys) -> new InputSource(new StringReader("")));
+        return builder.parse(path.toFile());
+    }
+
+    static String ln(Node n) {
+        var local = n.getLocalName();
+        return local != null ? local : n.getNodeName();
+    }
+
+    static Element findChild(Element parent, String name) {
+        var children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            var n = children.item(i);
+            if (n.getNodeType() == Node.ELEMENT_NODE && name.equals(ln(n)))
+                return (Element) n;
+        }
+        return null;
+    }
+
+    static List<Element> descendants(Element root, String name) {
+        var result = new ArrayList<Element>();
+        var all = root.getElementsByTagName("*");
+        for (int i = 0; i < all.getLength(); i++) {
+            var n = all.item(i);
+            if (n.getNodeType() == Node.ELEMENT_NODE && name.equals(ln(n)))
+                result.add((Element) n);
+        }
+        return result;
+    }
+
+    static String text(Element e) {
+        if (e == null) return null;
+        var t = e.getTextContent();
+        return (t != null && !t.isBlank()) ? t.strip() : null;
+    }
+
+    // ── Detection logic ────────────────────────────────────────────────────────
+
+    static String detectJavaVersion(Element root) {
+        var props = findChild(root, "properties");
+        if (props == null) return null;
+        for (var tag : List.of("maven.compiler.release", "maven.compiler.target",
+                               "maven.compiler.source", "java.version")) {
+            var v = text(findChild(props, tag));
+            if (v != null) return normalizeJavaVersion(v);
+        }
+        return null;
+    }
+
+    static String normalizeJavaVersion(String raw) {
+        var m = Pattern.compile("\\d+").matcher(raw);
+        return m.find() ? m.group() : null;
+    }
+
+    static String detectTestFramework(Element root) {
+        for (var dep : descendants(root, "dependency")) {
+            var gid = text(findChild(dep, "groupId"));
+            var aid = text(findChild(dep, "artifactId"));
+            if (aid == null) aid = "";
+            if ("org.junit.jupiter".equals(gid) && aid.contains("junit-jupiter")) return "junit5";
+            if ("org.springframework.boot".equals(gid) && "spring-boot-starter-test".equals(aid)) return "junit5";
+            if ("junit".equals(gid) && "junit".equals(aid)) return "junit4";
+            if ("org.testng".equals(gid)) return "testng";
+            if ("org.spockframework".equals(gid)) return "spock";
+        }
+        return "unknown";
+    }
+
+    static boolean hasPitestPlugin(Element root) {
+        for (var plugin : descendants(root, "plugin")) {
+            if ("org.pitest".equals(text(findChild(plugin, "groupId")))
+                    && "pitest-maven".equals(text(findChild(plugin, "artifactId"))))
+                return true;
+        }
+        return false;
+    }
+
+    static boolean detectKotlin(Element root, Path projectRoot) throws IOException {
+        for (var dep : descendants(root, "dependency")) {
+            var gid = text(findChild(dep, "groupId"));
+            var aid = text(findChild(dep, "artifactId"));
+            if ("org.jetbrains.kotlin".equals(gid)) return true;
+            if (aid != null && aid.startsWith("kotlin-")) return true;
+        }
+        for (var plugin : descendants(root, "plugin")) {
+            if ("kotlin-maven-plugin".equals(text(findChild(plugin, "artifactId")))) return true;
+        }
+        var src = projectRoot.resolve("src");
+        if (Files.isDirectory(src)) {
+            try (var walk = Files.walk(src)) {
+                if (walk.anyMatch(p -> p.toString().endsWith(".kt"))) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean detectSpring(Element root) {
+        for (var dep : descendants(root, "dependency")) {
+            var gid = text(findChild(dep, "groupId"));
+            if (gid != null && gid.startsWith("org.springframework")) return true;
+        }
+        return false;
+    }
+
+    static boolean isMultiModule(Element root) {
+        return findChild(root, "modules") != null;
+    }
+
+    static String detectPackaging(Element root) {
+        var p = text(findChild(root, "packaging"));
+        return p != null ? p : "jar";
+    }
+
+    // ── JSON output ────────────────────────────────────────────────────────────
+
+    static Map<String, Object> check(String id, String status, String message) {
+        var m = new LinkedHashMap<String, Object>();
+        m.put("id", id);
+        m.put("status", status);
+        m.put("message", message);
+        return m;
+    }
+
+    @SuppressWarnings("unchecked")
+    static String toJson(Object obj, int indent) {
+        var pad   = "  ".repeat(indent);
+        var child = "  ".repeat(indent + 1);
+        if (obj == null) return "null";
+        if (obj instanceof Boolean || obj instanceof Number) return obj.toString();
+        if (obj instanceof String s) return jsonStr(s);
+        if (obj instanceof List<?> list) {
+            if (list.isEmpty()) return "[]";
+            var sb = new StringBuilder("[\n");
+            for (int i = 0; i < list.size(); i++) {
+                sb.append(child).append(toJson(list.get(i), indent + 1));
+                if (i < list.size() - 1) sb.append(",");
+                sb.append("\n");
+            }
+            return sb.append(pad).append("]").toString();
+        }
+        if (obj instanceof Map<?,?> map) {
+            if (map.isEmpty()) return "{}";
+            var sb = new StringBuilder("{\n");
+            var entries = new ArrayList<>(map.entrySet());
+            for (int i = 0; i < entries.size(); i++) {
+                var e = (Map.Entry<Object, Object>) entries.get(i);
+                sb.append(child).append(jsonStr(e.getKey().toString()))
+                  .append(": ").append(toJson(e.getValue(), indent + 1));
+                if (i < entries.size() - 1) sb.append(",");
+                sb.append("\n");
+            }
+            return sb.append(pad).append("}").toString();
+        }
+        return jsonStr(obj.toString());
+    }
+
+    static String jsonStr(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"")
+                       .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\"";
+    }
+}

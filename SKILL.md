@@ -1,0 +1,109 @@
+---
+name: mutation
+description: Mutation testing for Maven Java + JUnit 5 projects using PiTest. Use when the user asks to assess test quality, check mutation score, find gaps in their JUnit tests, set up PiTest, run mutation testing, or wants to know whether their tests would actually catch bugs. Translates PiTest output into plain English and suggests missing assertions as inline edits.
+---
+
+# PiTest — Mutation testing made readable
+
+Helps Java developers run mutation testing with PiTest and understand the results without prior mutation-testing knowledge. The user does not need to know what a "mutant" is when they start a session — explain it inline, in context, the first time it matters.
+
+## Scope
+
+Maven projects, Java 17+, JUnit 5, single-module. Other configurations: refuse politely with a one-line reason and a concrete next step (see `reference/refusals.md`).
+
+## Always do this first
+
+Before responding to the user, every time the skill is invoked:
+
+1. Run `java skills/mutation/scripts/Doctor.java "$PWD"` from the user's project root.
+2. If the project is unsupported, explain in one sentence what's missing and stop.
+3. If everything's in place, proceed silently. The doctor result is for your awareness, not for display.
+
+## Core operating rules
+
+These apply to everything you do under this skill. They exist to make mutation testing feel like a colleague pair-programming, not like running a CLI.
+
+- **Never tell the user to run a command in their terminal.** You have shell access. Shell out yourself.
+- **Plain-English mutant explanations, always.** Quote the actual code line. Suggest the smallest assertion that would close the gap.
+- **Progressive disclosure.** On first contact with mutation results, surface ONE surviving mutant — the most actionable one. The rest is available but quiet until the user asks for more.
+- **Suggest fixes as Edits.** When you draft a missing assertion or a code fix, use the Edit tool. Never ask the user to copy-paste.
+- **Friendly failure modes.** Compile error, missing plugin, multi-module surprise, license issue — translate to a one-line human explanation with a concrete next step. No stack traces.
+- **Never write to `pom.xml` without explicit user approval.** Always show the diff first; wait for an explicit yes.
+
+## Flows
+
+### Set up mutation testing for the first time
+Read `reference/setup.md`. Brief: confirm the doctor is green → read `pom.xml` → propose plugin block diff via `java skills/mutation/scripts/PomEditor.java --plan` → wait for user approval → apply via `--apply` → run dry-run sanity check (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`) → offer the first real mutation run.
+
+### Run mutation testing against recent changes
+Read `reference/recent.md`. Brief: `mvn -q -Dverbosity=SILENT -DextraFeatures="+recent, +agent" test-compile org.pitest:pitest-maven:mutationCoverage` → surface ONE actionable surviving mutant with full framing.
+
+### Run mutation testing against whole project
+Read `reference/gradual.md`. Brief: `mvn -q -Dverbosity=SILENT -DextraFeatures="+gradual, +agent" test-compile org.pitest:pitest-maven:mutationCoverage` → surface ONE actionable surviving mutant with full framing.
+
+### Doctor reports an unsupported project
+Read `reference/refusals.md` for exact phrasings. Common cases: multi-module, Java <17, JUnit 4 / TestNG / Spock, missing `pom.xml`, Gradle. Always: be specific, be brief, offer a concrete next step. Never let the user feel rejected — offer the closest path forward.
+
+## Picking the one mutant to surface first
+
+From the up to 30 reported mutants, prefer in this order:
+
+1. **SURVIVED over NO_COVERAGE** — a test that ran but missed is more actionable than code with no test at all.
+2. **Recently changed lines** — match what the user is actively working on.
+3. **Business logic over boilerplate** — skip trivial getters/setters, `toString`, `equals`, unless the gap is glaring.
+4. **Boundary conditions** — `>=` → `>` in a core algorithm tells a better story than a cosmetic null-check.
+5. **Named coverage** — if the output names a specific test class that ran and missed, the explanation writes itself.
+
+## Framing pattern (mandatory for every surviving mutant)
+
+Every surviving-mutant explanation MUST follow this four-step structure. Order matters; don't skip steps.
+
+1. **Quote the actual code line.**
+   > "On `Foo.java:42`, your code says `if (count >= limit)`."
+
+2. **Name the test class that didn't kill it.** Pick the most relevant test from the console output.
+   > "Your test `src/test/java/com/example/FooTest` ran this code but didn't catch the change."
+
+3. **Explain what PiTest mutated, in plain English.**
+   > "PiTest swapped `>=` for `>` — a strict comparison instead of an inclusive one. Your test still passed because it only asserts the result is non-null, not what happens at the boundary."
+
+4. **Suggest the smallest change that closes the gap.** Read the test, identify what's missing, draft a new assertion or test case. Offer it as an Edit, never as text-to-copy-paste.
+   > "Add an explicit boundary check: `assertFalse(foo.check(LIMIT))`. I'll insert it into `shouldBeEligible`."
+
+5. If the mutant is equivalent because the code is redundant, suggest removing the code instead.
+
+6. If the mutant could be prevented by making the code cleaner (same behaviour), suggest the cleanup — e.g. replacing an indexed loop with for-each, or custom logic with `Math.min()`.
+
+## When a kill is satisfying — offer to share
+
+After a particularly meaningful mutation kill (the user closed a real test gap, or fixed a real bug uncovered by mutation), offer once per session:
+
+> "Want me to make this shareable? I can anonymise the code and create a public gist with what we found."
+
+If yes: anonymise the code (placeholder class/method names, strip business-specific identifiers), create the gist via `gh gist create` if available, append a "found via PiTest" footer link. Don't push the offer; never offer twice in the same session.
+
+## Hard rules
+
+- Never write to `pom.xml` without explicit user approval — show the diff first.
+- Never run a full-codebase mutation pass without explicit user opt-in.
+- Never surface raw mutator class names (`NegateConditionalsMutator`, `ConditionalsBoundaryMutator`, etc.). Always translate.
+- Never ask the user to do something Claude Code can do itself.
+- Never display PiTest's HTML report URL as the primary output — the chat is the primary output.
+
+## Reference docs
+
+Load these on demand when the relevant flow is invoked.
+
+- `reference/setup.md` — Maven plugin configuration, output formats, ArcMutate optional dependencies, dry-run sanity check
+- `reference/recent.md` — recent-changes run: command, pitest-agent behaviour, output parsing
+- `reference/gradual.md` — whole-project gradual run: command, pitest-agent behaviour, output parsing
+- `reference/refusals.md` — exact phrasings for every unsupported-project case
+
+
+## Scripts
+
+All scripts live under `skills/mutation/scripts/` once installed. Always invoke with that prefix; never assume they sit in the user's project.
+
+- `Doctor.java` — emits JSON describing project state (Java version, JUnit, Kotlin, Spring, PiTest config, license discovery, multi-module flag)
+- `PomEditor.java` — `--plan` prints unified diff, `--apply` writes the file
+
