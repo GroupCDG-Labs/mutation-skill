@@ -56,6 +56,12 @@ When the doctor reports an unsupported project state, use these phrasings (or cl
 
 **Next step**: pointer to ArcMutate's Gradle setup.
 
+## Default package
+
+> "Some of your source files are in the default package — they sit directly under `src/main/java` with no package declaration. PiTest targets classes using package patterns like `com.example.*`, so it can't reach code with no package name. The fix is straightforward: add a `package` statement to each affected file and move it into the matching directory. Want me to find the affected files and show you the changes?"
+
+**Next step**: offer to identify the affected files and apply the `package` declaration + directory move. If the user declines, explain they can still run PiTest manually against named-package classes once the default-package code is moved.
+
 ## Hard rules for refusals
 
 - Never use stack traces in user-facing messages. Translate.

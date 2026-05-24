@@ -96,6 +96,13 @@ public class Doctor {
             }
         }
 
+        if (hasDefaultPackageClasses(projectRoot)) {
+            out.put("supported", false);
+            checks.add(check("default_package", "fail",
+                "Source files found directly under src/main/java (default package). PiTest cannot target classes with no package name."));
+            return out;
+        }
+
         if (hasPitestPlugin(root)) {
             checks.add(check("pitest", "configured", "PiTest plugin already configured in pom.xml."));
         } else {
@@ -217,6 +224,14 @@ public class Doctor {
             }
         }
         return false;
+    }
+
+    static boolean hasDefaultPackageClasses(Path projectRoot) throws IOException {
+        var srcMain = projectRoot.resolve("src/main/java");
+        if (!Files.isDirectory(srcMain)) return false;
+        try (var stream = Files.list(srcMain)) {
+            return stream.anyMatch(p -> p.toString().endsWith(".java") && Files.isRegularFile(p));
+        }
     }
 
     static boolean detectSpring(Element root) {

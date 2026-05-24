@@ -15,7 +15,7 @@ Maven projects, Java 17+, JUnit 5, single-module. Other configurations: refuse p
 
 Before responding to the user, every time the skill is invoked:
 
-1. Run `java skills/mutation/scripts/Doctor.java "$PWD"` from the user's project root.
+1. Run `java Doctor.java "$PWD"` from the user's project root.
 2. If the project is unsupported, explain in one sentence what's missing and stop.
 3. If everything's in place, proceed silently. The doctor result is for your awareness, not for display.
 
@@ -33,7 +33,7 @@ These apply to everything you do under this skill. They exist to make mutation t
 ## Flows
 
 ### Set up mutation testing for the first time
-Read `reference/setup.md`. Brief: confirm the doctor is green → read `pom.xml` → propose plugin block diff via `java skills/mutation/scripts/PomEditor.java --plan` → wait for user approval → apply via `--apply` → run dry-run sanity check (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`) → offer the first real mutation run.
+Read `reference/setup.md`. Brief: confirm the doctor is green → read `pom.xml` → propose plugin block diff via `java PomEditor.java --plan` → wait for user approval → apply via `--apply` → run dry-run sanity check (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`) → offer the first real mutation run.
 
 ### Run mutation testing against recent changes
 Read `reference/recent.md`. Brief: `mvn -q -Dverbosity=SILENT -DextraFeatures="+recent, +agent" test-compile org.pitest:pitest-maven:mutationCoverage` → surface ONE actionable surviving mutant with full framing.

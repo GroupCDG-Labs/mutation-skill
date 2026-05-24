@@ -4,7 +4,7 @@ Goal: take a Java + Maven + JUnit 5 project from "no PiTest" to "first mutation 
 
 ## Preflight
 
-You should already have run `java skills/mutation/scripts/Doctor.java "$PWD"` (the SKILL.md requires it on every invocation). Confirm:
+You should already have run `java Doctor.java "$PWD"` (the SKILL.md requires it on every invocation). Confirm:
 
 - `supported: true`
 - `pitest.status == "missing"` — if it's `configured`, route to the existing-pitest case in `refusals.md`.
@@ -22,13 +22,13 @@ If the doctor returned any informational check with `recommend_arcmutate: true` 
 
 1. Read `pom.xml` so you can give the user context. In one sentence, tell them what's about to change in plain English: *"I'll add the PiTest Maven plugin to your pom.xml. It uses JUnit 5, runs incremental mutation testing against your local changes."*
 
-2. Run `java skills/mutation/scripts/PomEditor.java --plan "$PWD"`. The script prints a unified diff to stdout.
+2. Run `java PomEditor.java --plan "$PWD"`. The script prints a unified diff to stdout.
 
 3. Show the diff to the user verbatim, with a brief sentence framing what they're looking at: which lines are new, where they're inserted, and why each part matters.
 
 4. Ask explicitly: *"Want me to apply this?"* Wait for an unambiguous yes — never interpret silence or "looks fine" as approval.
 
-5. On confirmation, run `java skills/mutation/scripts/PomEditor.java --apply "$PWD"`
+5. On confirmation, run `java PomEditor.java --apply "$PWD"`
 
 6. Run the dry-run sanity check: `mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`. This proves the plugin is wired correctly without paying for a full mutation pass.
 
