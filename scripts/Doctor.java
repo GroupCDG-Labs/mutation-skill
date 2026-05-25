@@ -19,8 +19,9 @@ import org.xml.sax.*;
 public class Doctor {
 
     static final int MIN_JAVA = 17;
-
-    public static void main(String[] args) {
+    static final String MIN_PITEST = "1.25.0";
+    
+public static void main(String[] args) {
         var projectRoot = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
         try {
             System.out.println(toJson(detect(projectRoot), 0));
@@ -103,10 +104,18 @@ public class Doctor {
             return out;
         }
 
-        if (hasPitestPlugin(root)) {
-            checks.add(check("pitest", "configured", "PiTest plugin already configured in pom.xml."));
-        } else {
+        var pitestVersion = pitestPluginVersion(root);
+        if (pitestVersion == null) {
             checks.add(check("pitest", "missing", "PiTest plugin not yet configured."));
+        } else if ("unspecified".equals(pitestVersion) || pitestVersion.startsWith("${")) {
+            checks.add(check("pitest", "warn",
+                "PiTest plugin configured but version cannot be determined. Ensure version >= " + MIN_PITEST + "."));
+        } else if (!isVersionAtLeast(pitestVersion, MIN_PITEST)) {
+            out.put("supported", false);
+            checks.add(check("pitest", "fail",
+                "PiTest " + pitestVersion + " is below the minimum required version " + MIN_PITEST + ". Please upgrade."));
+        } else {
+            checks.add(check("pitest", "configured", "PiTest " + pitestVersion + " configured."));
         }
 
         if (detectSpring(root)) {
@@ -198,13 +207,37 @@ public class Doctor {
         return "unknown";
     }
 
-    static boolean hasPitestPlugin(Element root) {
+    static String pitestPluginVersion(Element root) {
         for (var plugin : descendants(root, "plugin")) {
             if ("org.pitest".equals(text(findChild(plugin, "groupId")))
-                    && "pitest-maven".equals(text(findChild(plugin, "artifactId"))))
-                return true;
+                    && "pitest-maven".equals(text(findChild(plugin, "artifactId")))) {
+                var version = text(findChild(plugin, "version"));
+                return version != null ? version : "unspecified";
+            }
         }
-        return false;
+        return null;
+    }
+
+
+    static boolean isVersionAtLeast(String version, String minimum) {
+        var vParts = version.split("\\.");
+        var mParts = minimum.split("\\.");
+        int len = Math.max(vParts.length, mParts.length);
+        for (int i = 0; i < len; i++) {
+            int v = i < vParts.length ? parseVersionPart(vParts[i]) : 0;
+            int m = i < mParts.length ? parseVersionPart(mParts[i]) : 0;
+            if (v > m) return true;
+            if (v < m) return false;
+        }
+        return true;
+    }
+
+    static int parseVersionPart(String part) {
+        try {
+            return Integer.parseInt(part.replaceAll("[^0-9].*", ""));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     static boolean detectKotlin(Element root, Path projectRoot) throws IOException {
