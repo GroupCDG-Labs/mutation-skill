@@ -19,9 +19,9 @@ import org.xml.sax.*;
 public class Doctor {
 
     static final int MIN_JAVA = 17;
-    static final String MIN_PITEST = "1.25.0";
+    static final String MIN_PITEST = "1.25.1";
     
-public static void main(String[] args) {
+    public static void main(String[] args) {
         var projectRoot = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
         try {
             System.out.println(toJson(detect(projectRoot), 0));
@@ -107,7 +107,7 @@ public static void main(String[] args) {
         var pitestVersion = pitestPluginVersion(root);
         if (pitestVersion == null) {
             checks.add(check("pitest", "missing", "PiTest plugin not yet configured."));
-        } else if ("unspecified".equals(pitestVersion) || pitestVersion.startsWith("${")) {
+        } else if ("unspecified".equals(pitestVersion) || pitestVersion.startsWith("${") || pitestVersion.startsWith("dev")) {
             checks.add(check("pitest", "warn",
                 "PiTest plugin configured but version cannot be determined. Ensure version >= " + MIN_PITEST + "."));
         } else if (!isVersionAtLeast(pitestVersion, MIN_PITEST)) {
