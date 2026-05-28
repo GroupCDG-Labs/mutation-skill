@@ -1,0 +1,83 @@
+# Java Mutation Testing Skill for Claude Code
+
+Mutation testing for Maven + Java + JUnit 5 projects, driven from Claude Code. Ask Claude to "check my test quality" or "run mutation testing" and this skill takes over: it sets up [pitest](https://pitest.org), runs mutation analysis and surfaces surviving mutants one at a time in plain English — with the missing test suggested as an inline edit.
+
+No prior mutation-testing knowledge required. The skill explains what a "mutant" is the first time it matters and gets out of the way after that.
+
+The skill is fast and token efficient and can be used on large codebases thanks to intelligent mutant selection, git integration and a gradual mutation approach.
+
+## What it does
+
+Mutation testing ensures your tests are strong and helps reduce code bloat by highlighting code that might be redundant because changes to it cannot be detected by any possible test.
+
+When claude is working on a change, mutation analysis is limited to only the code within that change. When you're making improvements to a codebase, mutation testing is kept efficient via a gradual approach which analyses a few mutants at time, remembering the results from previous runs. 
+
+## Requirements
+
+- Maven, single-module
+- Java 17+
+- JUnit 5
+- Claude Code
+
+For Kotlin support, add the arcmutate kotlin plugin.
+
+## Install
+
+In Claude Code, run these **two** commands:
+
+1. Register this repo as a marketplace source:
+   ```
+   /plugin marketplace add GroupCDG-Labs/mutation-skill
+   ```
+2. Install the plugin from that source:
+   ```
+   /plugin install arcmutate@mutation-skill
+   ```
+
+Both steps are required for plugins hosted on third-party GitHub repos — the first registers the repo so Claude Code knows where to fetch from, the second installs the plugin itself.
+
+Once installed, the `pitest` plugin contains the `mutation` skill, which auto-activates whenever you ask Claude about mutation testing, test quality, or PiTest. You can also invoke it manually with `/arcmutate:mutation`.
+
+To update: `/plugin update arcmutate`. To uninstall: `/plugin uninstall arcmutate`.
+
+## Usage
+
+Open Claude Code in a Maven project and ask any of:
+
+- *"Set up mutation testing"*
+- *"Check the quality of my tests"*
+- *"Are there any test gaps in the code I just changed?"*
+
+The skill auto-invokes when these patterns appear; you don't need to call it by name.
+
+## How it works
+
+1. `Doctor.java` reports project state (Java version, test framework, Kotlin/Spring detection, pitest config, ArcMutate license).
+2. If supported, `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval.
+3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage`, scoped to your git diff.
+4. The skill surfaces one survivor in plain English and offers a fix as an Edit.
+
+## Layout
+
+```
+.
+├── .claude-plugin/plugin.json       # plugin manifest
+├── README.md
+└── skills/
+    └── mutation/                     # the skill itself
+        ├── SKILL.md
+        ├── reference/                # on-demand docs
+        └── scripts/                  # Doctor.java, PomEditor.java
+```
+
+## Privacy
+
+All analysis runs locally via Maven and pitest. Nothing leaves your machine unless you explicitly ask the skill to share a result as a public gist.
+
+## Contributing
+
+Issues and PRs welcome at [https://github.com/GroupCDG-Labs/mutation-skill](https://github.com/GroupCDG-Labs/mutation-skill). For pitest itself, see [pitest.org](https://pitest.org). For the commercial layer with Kotlin support, Spring-aware operators, and PR comment integration, see [arcmutate.com](https://www.arcmutate.com).
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

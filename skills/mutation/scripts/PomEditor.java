@@ -23,9 +23,9 @@ public class PomEditor {
 
 
     static Map<String,String> VERSIONS = Map.of(
-        "pitest_maven", "1.25.0",
+        "pitest_maven", "1.25.3",
         "pitest_junit5_plugin", "1.2.3",
-        "arcmutate", "0.0.3");
+        "arcmutate", "0.0.5");
 
     public static void main(String[] args) {
         boolean plan = false, apply = false;

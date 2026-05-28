@@ -74,13 +74,13 @@ Every surviving-mutant explanation MUST follow this four-step structure. Order m
 
 6. If the mutant could be prevented by making the code cleaner (same behaviour), suggest the cleanup — e.g. replacing an indexed loop with for-each, or custom logic with `Math.min()`.
 
-7. **When a mutant is equivalent**, record it by running:
+7. **When a mutant is equivalent**, if it is not appropriate to remove or change the code, record it by running:
    ```
    java Equivalent.java <csv-file-path> <mutant-priority>
    ```
    - `<mutant-priority>` — the priority value from the pitest output for this mutant
    - `<csv-file-path>` — the path to the prioritised.csv file printed in the pitest output.
-Ask for the user's confirmation that the mutation looks equivalent before running this.
+Ask for the user's confirmation that the mutation looks equivalent before running this and remember to suggest removing the code if it is redundant, or changing it if it can be expressed more cleanly.
 
 ## When a kill is satisfying — offer to share
 
