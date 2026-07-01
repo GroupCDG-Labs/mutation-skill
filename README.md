@@ -14,7 +14,7 @@ When claude is working on a change, mutation analysis is limited to only the cod
 
 ## Requirements
 
-- Maven (single- or multi-module) or Gradle
+- Maven or Gradle
 - Java 17+
 - JUnit 5
 - Claude Code
@@ -50,12 +50,32 @@ Open Claude Code in a Maven or Gradle project and ask any of:
 
 The skill auto-invokes when these patterns appear; you don't need to call it by name.
 
+## Modes
+
+Mutation testing can be run in two different modes, both designed to work efficiently even in large projects.
+
+### Recent Mode
+
+In recent mode only uncommitted lines of code are analysed or, if there is no uncommitted code, the changes in the last commit are used.
+
+### Gradual Mode
+
+In gradual mode the whole codebase is examined for mutants, but only a few are examined at a time. The most interesting mutants are examined first and their results stored, when mutation testing is run again additional mutants will be examined. Only the most interesting surviving mutants are shown to the AI, which may be a mixture of old mutants and new mutants.
+
+If gradual mode is run repeatedly, eventually all mutants will be analysed.
+
 ## How it works
 
 1. `Doctor.java` reports project state (build system, Java version, test framework, Kotlin/Spring detection, pitest config, ArcMutate license).
 2. If supported, for single-module Maven `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval. For multi-module Maven and for Gradle, Claude reads the relevant build file(s) itself (the target module's `pom.xml` and its parent chain, or `build.gradle`/`build.gradle.kts`) and proposes the equivalent change directly — these shapes vary too much project to project for a single script to handle safely.
 3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage` (Maven) or `./gradlew pitest` (Gradle), scoped to your git diff.
 4. The skill surfaces one survivor in plain English and offers a fix as an Edit.
+
+## Manual Setup
+
+If you prefer, you can configure pitest yourself for your build. Ensure to configure the [pitest-agent-plugin](https://central.sonatype.com/artifact/com.arcmutate/pitest-agent-plugin).
+
+For gradle builds, the config must accept a property called `extraFeatures` that is used to set to pitest's `features` configuration.
 
 ## Layout
 
