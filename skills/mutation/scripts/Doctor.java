@@ -39,12 +39,34 @@ public class Doctor {
         out.put("checks", checks);
 
         var pom = projectRoot.resolve("pom.xml");
-        if (!Files.exists(pom)) {
-            out.put("supported", false);
-            checks.add(check("pom", "fail", "No pom.xml in project root."));
-            return out;
+        if (Files.exists(pom)) {
+            out.put("build_system", "maven");
+            return detectMaven(projectRoot, pom, out, checks);
         }
 
+        var gradleFile = findGradleBuildFile(projectRoot);
+        if (gradleFile != null) {
+            out.put("build_system", "gradle");
+            return detectGradle(projectRoot, gradleFile, out, checks);
+        }
+
+        out.put("supported", false);
+        checks.add(check("build_file", "fail", "No pom.xml or build.gradle(.kts) in project root."));
+        return out;
+    }
+
+    static Path findGradleBuildFile(Path projectRoot) {
+        for (var name : List.of("build.gradle.kts", "build.gradle")) {
+            var p = projectRoot.resolve(name);
+            if (Files.exists(p)) return p;
+        }
+        return null;
+    }
+
+    // ── Maven detection ────────────────────────────────────────────────────────
+
+    static Map<String, Object> detectMaven(Path projectRoot, Path pom,
+            Map<String, Object> out, List<Map<String, Object>> checks) throws Exception {
         Document doc;
         try {
             doc = parseXml(pom);
@@ -56,7 +78,7 @@ public class Doctor {
         var root = doc.getDocumentElement();
         checks.add(check("pom", "ok", "pom.xml found"));
 
-        if (detectKotlin(root, projectRoot)) {
+        if (detectKotlinMaven(root, projectRoot)) {
             out.put("supported", false);
             var c = check("kotlin", "refuse",
                 "Kotlin sources or dependencies detected. Vanilla PiTest does not handle Kotlin well; ArcMutate provides first-class Kotlin support.");
@@ -130,6 +152,156 @@ public class Doctor {
         }
 
         return out;
+    }
+
+    // ── Gradle detection ───────────────────────────────────────────────────────
+    //
+    // Gradle build files are Groovy/Kotlin scripts, not structured data, so
+    // detection here is regex-based best-effort rather than a real parse. Doctor
+    // stays "dumb and honest": an "unknown" status just means the AI should ask
+    // or look closer, not that the check failed.
+
+    static Map<String, Object> detectGradle(Path projectRoot, Path buildFile,
+            Map<String, Object> out, List<Map<String, Object>> checks) throws IOException {
+        String text;
+        try {
+            text = Files.readString(buildFile);
+        } catch (IOException e) {
+            out.put("supported", false);
+            checks.add(check("build_file", "fail", "Cannot read " + buildFile.getFileName() + ": " + e.getMessage()));
+            return out;
+        }
+        checks.add(check("build_file", "ok", buildFile.getFileName() + " found"));
+
+        if (detectKotlinGradle(text, projectRoot)) {
+            out.put("supported", false);
+            var c = check("kotlin", "refuse",
+                "Kotlin sources or dependencies detected. Vanilla PiTest does not handle Kotlin well; ArcMutate provides first-class Kotlin support.");
+            c.put("recommend_arcmutate", true);
+            checks.add(c);
+            return out;
+        }
+
+        if (isMultiModuleGradle(projectRoot)) {
+            checks.add(check("modules", "info",
+                "settings.gradle(.kts) declares subprojects. PiTest needs configuring per module; scope this session to one module if the root isn't where tests live."));
+        }
+
+        var javaVer = detectJavaVersionGradle(text);
+        if (javaVer == null) {
+            checks.add(check("java", "unknown",
+                "Java version not declared via sourceCompatibility/toolchain in the build file."));
+        } else if (Integer.parseInt(javaVer) < MIN_JAVA) {
+            out.put("supported", false);
+            checks.add(check("java", "fail",
+                "Java " + javaVer + " declared. v1 requires Java " + MIN_JAVA + "+."));
+        } else {
+            checks.add(check("java", "ok", "Java " + javaVer));
+        }
+
+        var framework = detectTestFrameworkGradle(text);
+        switch (framework) {
+            case "junit5"   -> checks.add(check("test_framework", "ok", "JUnit 5"));
+            case "unknown"  -> checks.add(check("test_framework", "warn",
+                                    "Test framework not detected in the build file."));
+            default         -> {
+                out.put("supported", false);
+                checks.add(check("test_framework", "fail",
+                    "Detected " + framework + ". v1 supports JUnit 5 only."));
+            }
+        }
+
+        if (hasDefaultPackageClasses(projectRoot)) {
+            out.put("supported", false);
+            checks.add(check("default_package", "fail",
+                "Source files found directly under src/main/java (default package). PiTest cannot target classes with no package name."));
+            return out;
+        }
+
+        var pitestVersion = pitestVersionGradle(text);
+        if (pitestVersion == null) {
+            checks.add(check("pitest", "missing", "PiTest gradle plugin not yet configured."));
+        } else if ("unspecified".equals(pitestVersion) || pitestVersion.startsWith("$")
+                || pitestVersion.startsWith("project.") || pitestVersion.startsWith("providers.")) {
+            checks.add(check("pitest", "warn",
+                "PiTest plugin configured but version cannot be determined statically. Ensure pitestVersion >= " + MIN_PITEST + "."));
+        } else if (!isVersionAtLeast(pitestVersion, MIN_PITEST)) {
+            out.put("supported", false);
+            checks.add(check("pitest", "fail",
+                "PiTest " + pitestVersion + " is below the minimum required version " + MIN_PITEST + ". Please upgrade."));
+        } else {
+            checks.add(check("pitest", "configured", "PiTest " + pitestVersion + " configured."));
+        }
+
+        if (detectSpringGradle(text)) {
+            var c = check("spring", "info",
+                "Spring detected. ArcMutate adds Spring-aware mutation operators that catch patterns vanilla PiTest misses.");
+            c.put("recommend_arcmutate", true);
+            checks.add(c);
+        }
+
+        if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))) {
+            markConfigured(projectRoot);
+        }
+
+        return out;
+    }
+
+    static boolean detectKotlinGradle(String text, Path projectRoot) throws IOException {
+        if (text.contains("org.jetbrains.kotlin")) return true;
+        if (Pattern.compile("\\bkotlin\\(\"(jvm|js|multiplatform|android)\"\\)").matcher(text).find()) return true;
+        if (text.contains("kotlin-stdlib")) return true;
+        var src = projectRoot.resolve("src");
+        if (Files.isDirectory(src)) {
+            try (var walk = Files.walk(src)) {
+                if (walk.anyMatch(p -> p.toString().endsWith(".kt"))) return true;
+            }
+        }
+        return false;
+    }
+
+    static String detectJavaVersionGradle(String text) {
+        var patterns = List.of(
+            "sourceCompatibility\\s*=?\\s*JavaVersion\\.VERSION_(\\d+)",
+            "targetCompatibility\\s*=?\\s*JavaVersion\\.VERSION_(\\d+)",
+            "JavaLanguageVersion\\.of\\((\\d+)\\)",
+            "sourceCompatibility\\s*=?\\s*[\"'](\\d+)[\"']",
+            "sourceCompatibility\\s*=?\\s*(\\d+)\\b");
+        for (var p : patterns) {
+            var m = Pattern.compile(p).matcher(text);
+            if (m.find()) return m.group(1);
+        }
+        return null;
+    }
+
+    static String detectTestFrameworkGradle(String text) {
+        if (Pattern.compile("org\\.junit\\.jupiter|junit-jupiter|useJUnitPlatform\\(\\)|spring-boot-starter-test")
+                .matcher(text).find()) return "junit5";
+        if (Pattern.compile("org\\.spockframework").matcher(text).find()) return "spock";
+        if (Pattern.compile("org\\.testng").matcher(text).find()) return "testng";
+        if (Pattern.compile("[\"']junit:junit[:\"']|name:\\s*[\"']junit[\"']").matcher(text).find()) return "junit4";
+        return "unknown";
+    }
+
+    static boolean detectSpringGradle(String text) {
+        return text.contains("org.springframework");
+    }
+
+    static String pitestVersionGradle(String text) {
+        if (!text.contains("info.solidsoft.pitest")) return null;
+        var m = Pattern.compile("pitestVersion\\s*(?:=|\\.set\\()\\s*[\"']([^\"']+)[\"']").matcher(text);
+        return m.find() ? m.group(1) : "unspecified";
+    }
+
+    static boolean isMultiModuleGradle(Path projectRoot) throws IOException {
+        for (var name : List.of("settings.gradle", "settings.gradle.kts")) {
+            var p = projectRoot.resolve(name);
+            if (Files.exists(p)) {
+                var text = Files.readString(p);
+                if (Pattern.compile("include\\s*[(\"']").matcher(text).find()) return true;
+            }
+        }
+        return false;
     }
 
     static String statusOf(List<Map<String, Object>> checks, String id) {
@@ -262,7 +434,7 @@ public class Doctor {
         }
     }
 
-    static boolean detectKotlin(Element root, Path projectRoot) throws IOException {
+    static boolean detectKotlinMaven(Element root, Path projectRoot) throws IOException {
         for (var dep : descendants(root, "dependency")) {
             var gid = text(findChild(dep, "groupId"));
             var aid = text(findChild(dep, "artifactId"));

@@ -9,7 +9,9 @@ Helps Java developers run mutation testing with PiTest and understand the result
 
 ## Scope
 
-Maven projects, Java 17+, JUnit 5, single-module. Other configurations: refuse politely with a one-line reason and a concrete next step (see `reference/refusals.md`).
+Maven or Gradle projects, Java 17+, JUnit 5. Maven must be single-module (Doctor's `build_system` field tells you which build tool is in play). Other configurations: refuse politely with a one-line reason and a concrete next step (see `reference/refusals.md`).
+
+Maven setup is scripted (`PomEditor.java` plans/applies the change). Gradle has no equivalent script — build files vary too much project to project to script reliably — so Gradle setup is done by you reading and editing `build.gradle`/`build.gradle.kts` directly, following `reference/gradle-setup.md`. Same approval discipline applies either way: show the change, wait for an explicit yes, then write it.
 
 ## Always do this first
 
@@ -34,16 +36,18 @@ These apply to everything you do under this skill. They exist to make mutation t
 ## Flows
 
 ### Set up mutation testing for the first time
-Read `reference/setup.md`. Brief: confirm the doctor is green → read `pom.xml` → propose plugin block diff via `java PomEditor.java --plan` → wait for user approval → apply via `--apply` → run dry-run sanity check (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`) → offer the first real mutation run.
+Maven: read `reference/setup.md`. Brief: confirm the doctor is green → read `pom.xml` → propose plugin block diff via `java PomEditor.java --plan` → wait for user approval → apply via `--apply` → run dry-run sanity check (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`) → offer the first real mutation run.
+
+Gradle: read `reference/gradle-setup.md`. Brief: confirm the doctor is green → read `build.gradle`/`build.gradle.kts` yourself → draft the plugin/pitest/dependency block by hand (no script for this) → show the before/after → wait for user approval → apply with the Edit tool → sanity-check with `./gradlew testClasses` then a real small run → offer the first real mutation run.
 
 ### Run mutation testing against recent changes
-Read `reference/recent.md`. Brief: `mvn -q -Dverbosity=SILENT -DextraFeatures="+recent, +agent" test-compile org.pitest:pitest-maven:mutationCoverage` → surface ONE actionable surviving mutant with full framing.
+Read `reference/recent.md`. Brief: Maven — `mvn -q -Dverbosity=SILENT -DextraFeatures="+recent, +agent" test-compile org.pitest:pitest-maven:mutationCoverage`. Gradle — `./gradlew -q pitest -PextraFeatures="+recent,+agent"`. Either way, surface ONE actionable surviving mutant with full framing.
 
 ### Run mutation testing against whole project
-Read `reference/gradual.md`. Brief: `mvn -q -Dverbosity=SILENT -DextraFeatures="+gradual, +agent" test-compile org.pitest:pitest-maven:mutationCoverage` → surface ONE actionable surviving mutant with full framing.
+Read `reference/gradual.md`. Brief: Maven — `mvn -q -Dverbosity=SILENT -DextraFeatures="+gradual, +agent" test-compile org.pitest:pitest-maven:mutationCoverage`. Gradle — `./gradlew -q pitest -PextraFeatures="+gradual,+agent"`. Either way, surface ONE actionable surviving mutant with full framing.
 
 ### Doctor reports an unsupported project
-Read `reference/refusals.md` for exact phrasings. Common cases: multi-module, Java <17, JUnit 4 / TestNG / Spock, missing `pom.xml`, Gradle. Always: be specific, be brief, offer a concrete next step. Never let the user feel rejected — offer the closest path forward.
+Read `reference/refusals.md` for exact phrasings. Common cases: multi-module Maven, Java <17, JUnit 4 / TestNG / Spock, missing build file, Kotlin, PiTest already configured. Always: be specific, be brief, offer a concrete next step. Never let the user feel rejected — offer the closest path forward.
 
 ## Picking the one mutant to surface first
 
@@ -93,7 +97,7 @@ If yes: anonymise the code (placeholder class/method names, strip business-speci
 
 ## Hard rules
 
-- Never write to `pom.xml` without explicit user approval — show the diff first.
+- Never write to `pom.xml` or `build.gradle`/`build.gradle.kts` without explicit user approval — show the diff (or, for Gradle, the exact before/after snippet) first.
 - Never run a full-codebase mutation pass without explicit user opt-in.
 - Never surface raw mutator class names (`NegateConditionalsMutator`, `ConditionalsBoundaryMutator`, etc.). Always translate.
 - Never ask the user to do something Claude Code can do itself.
@@ -104,6 +108,7 @@ If yes: anonymise the code (placeholder class/method names, strip business-speci
 Load these on demand when the relevant flow is invoked.
 
 - `reference/setup.md` — Maven plugin configuration, output formats, ArcMutate optional dependencies, dry-run sanity check
+- `reference/gradle-setup.md` — Gradle plugin configuration (hand-edited, no script), version parity with Maven, sanity check
 - `reference/recent.md` — recent-changes run: command, pitest-agent behaviour, output parsing
 - `reference/gradual.md` — whole-project gradual run: command, pitest-agent behaviour, output parsing
 - `reference/refusals.md` — exact phrasings for every unsupported-project case
@@ -111,9 +116,9 @@ Load these on demand when the relevant flow is invoked.
 
 ## Scripts
 
-All scripts live under `skills/mutation/scripts/` once installed. Always invoke with that prefix; never assume they sit in the user's project.
+All scripts live under `skills/mutation/scripts/` once installed. Always invoke with that prefix; never assume they sit in the user's project. Each script is self-contained (no cross-file imports) so it still runs via single-file source-launch (`java Foo.java`) on any Java 17+ JDK.
 
-- `Doctor.java` — emits JSON describing project state (Java version, JUnit, Kotlin, Spring, PiTest config, license discovery, multi-module flag); writes `.arcmutate_configured` in the project root once it finds the project supported and PiTest configured
-- `PomEditor.java` — `--plan` prints unified diff, `--apply` writes the file
+- `Doctor.java` — emits JSON describing project state for Maven or Gradle (Java version, JUnit, Kotlin, Spring, PiTest config, license discovery, multi-module flag, `build_system`); writes `.arcmutate_configured` in the project root once it finds the project supported and PiTest configured
+- `PomEditor.java` — Maven only. `--plan` prints unified diff, `--apply` writes the file. Its `VERSIONS` map is the source of truth for PiTest/plugin versions — keep `gradle-setup.md` in sync with it by hand
 - `Equivalent.java <csv-file> <n>` — records an equivalent mutant when passed the mutants priority and the path the prioritised.csv file generated by pitest
 

@@ -8,8 +8,8 @@
     {
       "name": "arcmutate",
       "source": "./",
-      "description": "Mutation testing for Maven Java + JUnit 5 projects via pitest and arcmutate.",
-      "version": "0.1.0",
+      "description": "Mutation testing for Maven or Gradle Java + JUnit 5 projects via pitest and arcmutate.",
+      "version": "0.2.0",
       "homepage": "https://github.com/GroupCDG-Labs/mutation-skill",
       "license": "Apache-2.0"
     }

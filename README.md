@@ -1,6 +1,6 @@
 # Java Mutation Testing Skill for Claude Code
 
-Mutation testing for Maven + Java + JUnit 5 projects, driven from Claude Code. Ask Claude to "check my test quality" or "run mutation testing" and this skill takes over: it sets up [pitest](https://pitest.org), runs mutation analysis and surfaces surviving mutants one at a time in plain English — with the missing test suggested as an inline edit.
+Mutation testing for Maven or Gradle + Java + JUnit 5 projects, driven from Claude Code. Ask Claude to "check my test quality" or "run mutation testing" and this skill takes over: it sets up [pitest](https://pitest.org), runs mutation analysis and surfaces surviving mutants one at a time in plain English — with the missing test suggested as an inline edit.
 
 No prior mutation-testing knowledge required. The skill explains what a "mutant" is the first time it matters and gets out of the way after that.
 
@@ -14,7 +14,7 @@ When claude is working on a change, mutation analysis is limited to only the cod
 
 ## Requirements
 
-- Maven, single-module
+- Maven (single-module) or Gradle
 - Java 17+
 - JUnit 5
 - Claude Code
@@ -42,7 +42,7 @@ To update: `/plugin update arcmutate`. To uninstall: `/plugin uninstall arcmutat
 
 ## Usage
 
-Open Claude Code in a Maven project and ask any of:
+Open Claude Code in a Maven or Gradle project and ask any of:
 
 - *"Set up mutation testing"*
 - *"Check the quality of my tests"*
@@ -52,9 +52,9 @@ The skill auto-invokes when these patterns appear; you don't need to call it by 
 
 ## How it works
 
-1. `Doctor.java` reports project state (Java version, test framework, Kotlin/Spring detection, pitest config, ArcMutate license).
-2. If supported, `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval.
-3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage`, scoped to your git diff.
+1. `Doctor.java` reports project state (build system, Java version, test framework, Kotlin/Spring detection, pitest config, ArcMutate license).
+2. If supported, for Maven `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval. For Gradle, Claude reads `build.gradle`/`build.gradle.kts` itself and proposes the equivalent change directly — build script shapes vary too much for a single script to handle safely.
+3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage` (Maven) or `./gradlew pitest` (Gradle), scoped to your git diff.
 4. The skill surfaces one survivor in plain English and offers a fix as an Edit.
 
 ## Layout
@@ -72,7 +72,7 @@ The skill auto-invokes when these patterns appear; you don't need to call it by 
 
 ## Privacy
 
-All analysis runs locally via Maven and pitest. Nothing leaves your machine unless you explicitly ask the skill to share a result as a public gist.
+All analysis runs locally via Maven/Gradle and pitest. Nothing leaves your machine unless you explicitly ask the skill to share a result as a public gist.
 
 ## Contributing
 

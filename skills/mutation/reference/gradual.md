@@ -9,11 +9,13 @@ This is a very efficient way to run mutation testing when the goal is to improve
 ## Preflight
 
 - Doctor must show `pitest.status == "configured"`.
-- The project must compile cleanly (`mvn test-compile`). If it doesn't, PiTest can't run; surface the compile error to the user first.
+- The project must compile cleanly (`mvn test-compile` for Maven, `./gradlew testClasses` for Gradle). If it doesn't, PiTest can't run; surface the compile error to the user first.
 
 ## The default flow
 
-1. Run `mvn -q -Dverbosity=SILENT -DextraFeatures="+gradual,+agent" test-compile org.pitest:pitest-maven:mutationCoverage` from the user's project root.
+1. Run the mutation pass from the user's project root, per `build_system`:
+   - Maven: `mvn -q -Dverbosity=SILENT -DextraFeatures="+gradual,+agent" test-compile org.pitest:pitest-maven:mutationCoverage`
+   - Gradle: `./gradlew -q pitest -PextraFeatures="+gradual,+agent"` (use `gradle` instead of `./gradlew` if there's no wrapper in the project)
 
 2. The pitest-agent-plugin will keep track of already analysed mutants, and select new ones to analyse. Only the most interesting ones will be reported.
 

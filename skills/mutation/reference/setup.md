@@ -1,4 +1,6 @@
-# Setup flow
+# Setup flow — Maven
+
+This is the Maven flow. If Doctor reported `build_system == "gradle"`, use `reference/gradle-setup.md` instead — there's no scripted editor for Gradle.
 
 Goal: take a Java + Maven + JUnit 5 project from "no PiTest" to "first mutation run completes successfully" inside one conversation.
 
@@ -6,6 +8,7 @@ Goal: take a Java + Maven + JUnit 5 project from "no PiTest" to "first mutation 
 
 You should already have run `java Doctor.java "$PWD"` (the SKILL.md requires it on every invocation). Confirm:
 
+- `build_system == "maven"`
 - `supported: true`
 - `pitest.status == "missing"` — if it's `configured`, route to the existing-pitest case in `refusals.md`.
 - Note any check with `recommend_arcmutate: true` (currently `spring`) — see *Contextual ArcMutate mention* below.
