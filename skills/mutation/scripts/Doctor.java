@@ -125,7 +125,29 @@ public class Doctor {
             checks.add(c);
         }
 
+        if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))) {
+            markConfigured(projectRoot);
+        }
+
         return out;
+    }
+
+    static String statusOf(List<Map<String, Object>> checks, String id) {
+        for (var c : checks) {
+            if (id.equals(c.get("id"))) return (String) c.get("status");
+        }
+        return null;
+    }
+
+    static void markConfigured(Path projectRoot) {
+        var marker = projectRoot.resolve(".arcmutate_configured");
+        if (!Files.exists(marker)) {
+            try {
+                Files.writeString(marker, "");
+            } catch (IOException ignored) {
+                // best-effort: absence just means the next run re-checks
+            }
+        }
     }
 
     // ── XML helpers ────────────────────────────────────────────────────────────
