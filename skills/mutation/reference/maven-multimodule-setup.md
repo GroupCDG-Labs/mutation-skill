@@ -53,7 +53,7 @@ Grep `PomEditor.java` for `VERSIONS` to confirm they haven't drifted since this 
    - **`-pl` doesn't resolve** — Maven matches `-pl` against the module's path or `groupId:artifactId`; use the exact string from the root pom's `<modules>` list.
    - **Missing upstream artifact** — if `-am` doesn't fully resolve a sibling dependency (e.g. it's normally pulled from a repo, not built locally), the user may need `mvn install` on the sibling first; surface this plainly rather than retrying blindly.
 
-8. On success, tell the user setup is complete and offer the natural next step: *"PiTest is wired up for `<module>`. Want to run a first mutation pass on your latest changes?"* Note in `recent.md`/`gradual.md` runs, this module still needs the `-pl <module> -am` scoping run from the reactor root.
+8. On success, re-run `java Doctor.java "$PWD/<module>"` (scoped to the module directory, same as the preflight check) before saying anything to the user. Doctor will now see PiTest configured in that module's own pom.xml and write `.arcmutate_configured` inside the module directory itself — this is what lets future skill invocations against that module skip straight past the setup check. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up for `<module>`. Want to run a first mutation pass on your latest changes?"* Note in `recent.md`/`gradual.md` runs, this module still needs the `-pl <module> -am` scoping run from the reactor root.
 
 ## Hard rules
 

@@ -92,7 +92,7 @@ The minimum acceptable PiTest core version is `Doctor.java`'s `MIN_PITEST` const
    - Missing `junit5PluginVersion` support in very old plugin versions — bump the `info.solidsoft.pitest` plugin version.
    - Test task not configured with `useJUnitPlatform()` — add it inside `tasks.test { }` / `tasks.named<Test>("test") { }`.
 
-8. On success, tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
+8. On success, re-run `java Doctor.java "$PWD"` — or `java Doctor.java "$PWD/<module>"` if you scoped the edit to a subproject's own build file — before saying anything to the user. Doctor will now see PiTest configured and write `.arcmutate_configured` in that directory, which is what lets future skill invocations against this project (or module) skip straight past the setup check. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
 
 ## Hard rules
 
