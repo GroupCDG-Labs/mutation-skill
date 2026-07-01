@@ -8,12 +8,6 @@ When the doctor reports an unsupported project state, use these phrasings (or cl
 
 **Next step**: ask where the build file lives, and re-run detection scoped to that subdirectory.
 
-## Multi-module project
-
-> "This is a multi-module Maven project — I see a `<modules>` element in your pom. v1 of this skill supports single-module only; cross-module mutation testing has its own coordination problems we haven't tackled yet. Pick one of the submodules and I can work inside it. Which one are you focused on?"
-
-**Next step**: ask which submodule, then re-run detection scoped to that subdirectory.
-
 ## Java < 17
 
 > "Your project targets Java [VERSION]. PiTest itself works fine on older Java; this skill is currently scoped to Java 17+. Two paths forward: bump `maven.compiler.release` (Maven) or `sourceCompatibility`/the Java toolchain (Gradle) to 17, if your codebase supports it — or run PiTest manually using its own docs. I can help with the upgrade if you want."

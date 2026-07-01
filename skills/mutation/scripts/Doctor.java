@@ -88,9 +88,8 @@ public class Doctor {
         }
 
         if (isMultiModule(root)) {
-            out.put("supported", false);
-            checks.add(check("modules", "refuse", "Multi-module project. v1 supports single-module only."));
-            return out;
+            checks.add(check("modules", "info",
+                "This pom declares <modules> — it's a multi-module project. PiTest needs configuring per module; scope this session to one module (re-run Doctor against that module's directory) if the root isn't where tests live."));
         }
 
         checks.add(check("packaging", "ok", "packaging: " + detectPackaging(root)));

@@ -1,6 +1,6 @@
 # Setup flow — Maven
 
-This is the Maven flow. If Doctor reported `build_system == "gradle"`, use `reference/gradle-setup.md` instead — there's no scripted editor for Gradle.
+This is the Maven **single-module** flow. If Doctor reported `build_system == "gradle"`, use `reference/gradle-setup.md` instead. If Doctor reported a `modules` check (the root pom has `<modules>`), use `reference/maven-multimodule-setup.md` instead — neither has a scripted editor; both are hand-edited by you.
 
 Goal: take a Java + Maven + JUnit 5 project from "no PiTest" to "first mutation run completes successfully" inside one conversation.
 

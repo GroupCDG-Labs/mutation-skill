@@ -14,7 +14,7 @@ When claude is working on a change, mutation analysis is limited to only the cod
 
 ## Requirements
 
-- Maven (single-module) or Gradle
+- Maven (single- or multi-module) or Gradle
 - Java 17+
 - JUnit 5
 - Claude Code
@@ -53,7 +53,7 @@ The skill auto-invokes when these patterns appear; you don't need to call it by 
 ## How it works
 
 1. `Doctor.java` reports project state (build system, Java version, test framework, Kotlin/Spring detection, pitest config, ArcMutate license).
-2. If supported, for Maven `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval. For Gradle, Claude reads `build.gradle`/`build.gradle.kts` itself and proposes the equivalent change directly — build script shapes vary too much for a single script to handle safely.
+2. If supported, for single-module Maven `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval. For multi-module Maven and for Gradle, Claude reads the relevant build file(s) itself (the target module's `pom.xml` and its parent chain, or `build.gradle`/`build.gradle.kts`) and proposes the equivalent change directly — these shapes vary too much project to project for a single script to handle safely.
 3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage` (Maven) or `./gradlew pitest` (Gradle), scoped to your git diff.
 4. The skill surfaces one survivor in plain English and offers a fix as an Edit.
 
