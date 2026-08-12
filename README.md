@@ -18,6 +18,7 @@ When claude is working on a change, mutation analysis is limited to only the cod
 - Java 17+
 - JUnit 5
 - Claude Code
+- An Arcmutate Pro licence
 
 For Kotlin support, add the arcmutate kotlin plugin.
 

@@ -22,7 +22,7 @@ You should already have run `java Doctor.java "$PWD"`. Confirm:
 |---|---|---|
 | PiTest core | (configured via `pitestVersion`) | `1.25.3` |
 | PiTest JUnit 5 plugin | `org.pitest:pitest-junit5-plugin` | `1.2.3` |
-| ArcMutate agent plugin | `com.arcmutate:pitest-agent-plugin` | `0.0.6` |
+| ArcMutate agent plugin | `com.arcmutate:pitest-agent-plugin` | `0.0.7` |
 | info.solidsoft.pitest Gradle plugin | `id("info.solidsoft.pitest")` | `1.19.0` |
 
 Before using these, grep `PomEditor.java` for `VERSIONS` to confirm they haven't drifted since this doc was written — the Maven versions are the ones that matter; the Gradle plugin wrapper version is the only one specific to this flow, and is fine to bump independently if a dry run shows it's out of date.
@@ -49,7 +49,7 @@ The minimum acceptable PiTest core version is `Doctor.java`'s `MIN_PITEST` const
    }
 
    dependencies {
-       pitest 'com.arcmutate:pitest-agent-plugin:0.0.6'
+       pitest 'com.arcmutate:pitest-agent-plugin:0.0.7'
    }
    ```
 
@@ -69,7 +69,7 @@ The minimum acceptable PiTest core version is `Doctor.java`'s `MIN_PITEST` const
    }
 
    dependencies {
-       pitest("com.arcmutate:pitest-agent-plugin:0.0.6")
+       pitest("com.arcmutate:pitest-agent-plugin:0.0.7")
    }
    ```
 

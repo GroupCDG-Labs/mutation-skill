@@ -25,7 +25,7 @@ public class PomEditor {
     static Map<String,String> VERSIONS = Map.of(
         "pitest_maven", "1.25.3",
         "pitest_junit5_plugin", "1.2.3",
-        "arcmutate", "0.0.6");
+        "arcmutate", "0.0.7");
 
     public static void main(String[] args) {
         boolean plan = false, apply = false;
@@ -193,7 +193,7 @@ public class PomEditor {
         sb.append(ind).append("            <artifactId>pitest-junit5-plugin</artifactId>\n");
         sb.append(ind).append("            <version>").append(v.get("pitest_junit5_plugin")).append("</version>\n");
         sb.append(ind).append("        </dependency>");
-        
+
         sb.append("\n");
 
         sb.append(ind).append("        <dependency>\n");
@@ -201,7 +201,7 @@ public class PomEditor {
         sb.append(ind).append("            <artifactId>pitest-agent-plugin</artifactId>\n");
         sb.append(ind).append("            <version>").append(v.get("arcmutate")).append("</version>\n");
         sb.append(ind).append("        </dependency>");
-       
+
         sb.append("\n");
         sb.append(ind).append("    </dependencies>\n");
         sb.append(ind).append("</plugin>");

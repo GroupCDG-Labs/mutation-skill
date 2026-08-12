@@ -22,7 +22,7 @@ Ask the user which module they want mutation testing on (list the `<module>` ent
 |---|---|---|
 | PiTest Maven plugin | `org.pitest:pitest-maven` | `1.25.3` |
 | PiTest JUnit 5 plugin | `org.pitest:pitest-junit5-plugin` | `1.2.3` |
-| ArcMutate agent plugin | `com.arcmutate:pitest-agent-plugin` | `0.0.6` |
+| ArcMutate agent plugin | `com.arcmutate:pitest-agent-plugin` | `0.0.7` |
 
 Grep `PomEditor.java` for `VERSIONS` to confirm they haven't drifted since this doc was written.
 
