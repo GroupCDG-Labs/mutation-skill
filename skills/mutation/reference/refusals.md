@@ -20,6 +20,18 @@ When the doctor reports an unsupported project state, use these phrasings (or cl
 
 **Next step**: ask the user directly. If they say 17+, proceed; if older, route to the Java <17 refusal.
 
+## JUnit 4
+
+> "Your project's tests use JUnit 4. This skill is scoped to JUnit 5. If you're open to migrating, I can help — the JUnit Vintage engine lets you move test by test; otherwise PiTest's own docs cover running it against JUnit 4."
+
+**Next step**: offer migration help, or point at PiTest's docs. (If the project has both JUnit 4 and JUnit 5, Doctor treats it as JUnit 5 and this refusal does not apply.)
+
+## Spock
+
+> "Your project's tests use Spock. This skill is scoped to JUnit 5 tests written in Java, so I can't set this one up for you; PiTest's own docs cover what's possible with Spock."
+
+**Next step**: point at PiTest's docs.
+
 ## TestNG
 
 > "Your project uses TestNG. PiTest supports TestNG with the right plugin variant, but this skill is scoped to JUnit 5. If you're open to migrating, I can help; otherwise PiTest's own docs cover the TestNG setup."
@@ -32,17 +44,33 @@ When the doctor reports an unsupported project state, use these phrasings (or cl
 
 **Next step**: offer the fresh-diff-for-manual-merge or proceed-as-is.
 
-## pom.xml is malformed
+## PiTest configured only inside a Maven profile
 
-> "I tried to parse your pom.xml and got a syntax error: `[ERROR_FROM_DOCTOR]`. PiTest can't run until Maven can parse the pom. Want me to look at the file and suggest a fix?"
+> "PiTest is declared in your pom.xml, but only inside a profile, so it doesn't apply to a normal build. I can add it to the main `<build>` section so mutation testing works without activating that profile — want to see the change?"
+
+**Next step**: offer the hand-edit (show the before/after, wait for a yes). `PomEditor.java` refuses poms that already mention pitest-maven, so this one is done by you.
+
+## PiTest below the minimum version
+
+> "PiTest is configured, but at version [VERSION]; this skill needs [MINIMUM] or later. Want me to show you the version bump?"
+
+**Next step**: offer the one-line version change as an Edit, shown first. If the version is managed in a parent pom, say so — that's the file to change.
+
+## pom.xml cannot be parsed
+
+> "I couldn't parse your pom.xml — [WHERE_FROM_DOCTOR]. PiTest can't run until Maven can parse the pom. Want me to look at the file and suggest a fix?"
+
+Doctor reports where the problem is (a line and column) or that the pom contains a DOCTYPE declaration, which the scripts refuse to process. It deliberately does not repeat text from the file.
 
 **Next step**: offer to debug the pom.xml directly. (Gradle build files are scripts, not data, so there's no equivalent "malformed" state Doctor can detect statically — a broken `build.gradle` just surfaces as a failed dry-run later, per `gradle-setup.md`.)
 
 ## Kotlin project
 
-> "I can see Kotlin in this project (Kotlin sources, `kotlin-stdlib`, or the Kotlin Maven/Gradle plugin). Vanilla PiTest mutates Kotlin bytecode but produces a lot of noise — compiler-generated bridge methods, null-check synthetics, and inline-function artefacts all show up as 'mutants' that aren't really yours. **ArcMutate** (arcmutate.com — built by the same team behind PiTest) has first-class Kotlin support: it filters that noise, handles `inline`/`suspend` correctly, and understands Kotlin-specific return types. There's a free trial license. Do you want me to walk through enabling it, or would you rather proceed with vanilla anyway and accept the noise?"
+Doctor refuses a Kotlin project only when the Arcmutate Kotlin plugin (`com.arcmutate:pitest-kotlin-plugin`) is not configured. With the plugin in place, Kotlin projects are handled like any other.
 
-**Next step**: offer ArcMutate setup; if declined, proceed with vanilla but warn that survivor lists will need extra triage care.
+> "I can see Kotlin in this project (Kotlin sources, `kotlin-stdlib`, or the Kotlin Maven/Gradle plugin). Mutating Kotlin well needs the Arcmutate Kotlin plugin — without it, compiler-generated code shows up as 'mutants' that aren't really yours. This skill's setup doesn't add that plugin for you yet. Once `com.arcmutate:pitest-kotlin-plugin` is configured alongside PiTest (arcmutate.com has the instructions), I can take it from there."
+
+**Next step**: point at the Arcmutate Kotlin plugin docs. If the user asks you to add it, treat it as an ordinary hand-edit of the build file: look up the current version rather than guessing one, show the before/after, wait for a yes.
 
 ## Default package
 

@@ -7,47 +7,105 @@ import org.w3c.dom.*;
 import org.xml.sax.*;
 
 /**
- * Detect mutation-testing readiness of a Maven Java project.
+ * Detect mutation-testing readiness of a Maven or Gradle Java project.
  * Emits JSON describing project state. Dumb-and-honest: no user-facing prose.
  *
- * Usage: java Doctor.java [PROJECT_ROOT]
+ * Usage: java Doctor.java [PROJECT_ROOT] [--module RELATIVE_PATH]
+ *
+ * With --module, the module's own build file is the one examined (and, for Maven, its
+ * local parent chain), while the marker file is still written in PROJECT_ROOT.
+ *
+ * When the project is supported and PiTest is configured, writes PROJECT_ROOT/.arcmutate_configured:
+ *
+ *   build_system=maven
+ *   module=services/billing      (one line per module set up via --module; absent otherwise)
+ *
+ * Text taken from build files is untrusted. Only values restricted to a version-safe
+ * character set are ever echoed into the output.
  *
  * Exit codes:
  *   0  always (even for unsupported projects)
- *   2  fatal internal error
+ *   2  bad arguments or fatal internal error
  */
 public class Doctor {
 
     static final int MIN_JAVA = 17;
     static final String MIN_PITEST = "1.25.1";
-    
+    static final String MARKER = ".arcmutate_configured";
+    static final String KOTLIN_PLUGIN = "pitest-kotlin-plugin";
+    static final int MAX_PARENT_DEPTH = 5;
+
+    /** root: where the skill was invoked. target: the directory whose build file is examined. */
+    record Scope(Path root, Path target, String module, Path boundary) {}
+
     public static void main(String[] args) {
-        var projectRoot = Path.of(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
         try {
-            System.out.println(toJson(detect(projectRoot), 0));
-        } catch (Exception e) {
+            String rootArg = ".", module = null;
+            for (int i = 0; i < args.length; i++) {
+                if (args[i].equals("--module")) {
+                    if (i + 1 >= args.length) throw new IllegalArgumentException("--module needs a value");
+                    module = args[++i];
+                } else if (args[i].startsWith("--")) {
+                    throw new IllegalArgumentException("unknown option " + args[i]);
+                } else {
+                    rootArg = args[i];
+                }
+            }
+            var scope = scope(Path.of(rootArg).toAbsolutePath().normalize(), module);
+            System.out.println(toJson(detect(scope), 0));
+        } catch (IllegalArgumentException e) {
             System.err.println("ERROR: " + e.getMessage());
+            System.exit(2);
+        } catch (Exception e) {
+            System.err.println("ERROR: unexpected failure (" + e.getClass().getSimpleName() + ")");
             System.exit(2);
         }
     }
 
-    static Map<String, Object> detect(Path projectRoot) throws Exception {
+    static Scope scope(Path root, String module) throws IOException {
+        var boundary = boundary(root);
+        if (module == null) return new Scope(root, root, null, boundary);
+
+        if (module.isBlank() || module.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("--module must be a relative path inside the project root");
+        Path rel;
+        try { rel = Path.of(module).normalize(); }
+        catch (InvalidPathException e) { throw new IllegalArgumentException("--module is not a valid path"); }
+        if (rel.isAbsolute() || rel.toString().isEmpty() || rel.startsWith(".."))
+            throw new IllegalArgumentException("--module must be a relative path inside the project root");
+        var target = root.resolve(rel);
+        if (!Files.isDirectory(target) || !target.toRealPath().startsWith(root.toRealPath()))
+            throw new IllegalArgumentException("--module must name a directory inside the project root");
+        return new Scope(root, target, rel.toString().replace('\\', '/'), boundary);
+    }
+
+    /** Parent poms and version catalogs are only read inside the repository (or, failing that, one level up). */
+    static Path boundary(Path root) {
+        Path found = root.getParent() != null ? root.getParent() : root;
+        for (Path p = root; p != null; p = p.getParent()) {
+            if (Files.exists(p.resolve(".git"))) { found = p; break; }
+        }
+        try { return found.toRealPath(); } catch (IOException e) { return found; }
+    }
+
+    static Map<String, Object> detect(Scope scope) throws Exception {
         var out = new LinkedHashMap<String, Object>();
-        out.put("project_root", projectRoot.toString());
+        out.put("project_root", scope.target().toString());
+        if (scope.module() != null) out.put("module", scope.module());
         out.put("supported", true);
         var checks = new ArrayList<Map<String, Object>>();
         out.put("checks", checks);
 
-        var pom = projectRoot.resolve("pom.xml");
+        var pom = scope.target().resolve("pom.xml");
         if (Files.exists(pom)) {
             out.put("build_system", "maven");
-            return detectMaven(projectRoot, pom, out, checks);
+            return detectMaven(scope, pom, out, checks);
         }
 
-        var gradleFile = findGradleBuildFile(projectRoot);
+        var gradleFile = findGradleBuildFile(scope.target());
         if (gradleFile != null) {
             out.put("build_system", "gradle");
-            return detectGradle(projectRoot, gradleFile, out, checks);
+            return detectGradle(scope, gradleFile, out, checks);
         }
 
         out.put("supported", false);
@@ -65,34 +123,41 @@ public class Doctor {
 
     // ── Maven detection ────────────────────────────────────────────────────────
 
-    static Map<String, Object> detectMaven(Path projectRoot, Path pom,
+    static Map<String, Object> detectMaven(Scope scope, Path pom,
             Map<String, Object> out, List<Map<String, Object>> checks) throws Exception {
         Document doc;
         try {
             doc = parseXml(pom);
         } catch (Exception e) {
             out.put("supported", false);
-            checks.add(check("pom", "fail", "pom.xml is not valid XML: " + e.getMessage()));
+            checks.add(check("pom", "fail", "pom.xml cannot be parsed: " + describe(e)));
             return out;
         }
         var root = doc.getDocumentElement();
+        var projectRoot = scope.target();
         checks.add(check("pom", "ok", "pom.xml found"));
 
+        // This pom first, then whatever parents can be found on disk.
+        var chain = pomChain(root, pom, scope.boundary());
+
         if (detectKotlinMaven(root, projectRoot)) {
-            out.put("supported", false);
-            var c = check("kotlin", "refuse",
-                "Kotlin sources or dependencies detected. Vanilla PiTest does not handle Kotlin well; ArcMutate provides first-class Kotlin support.");
-            c.put("recommend_arcmutate", true);
-            checks.add(c);
-            return out;
+            if (hasKotlinPluginMaven(chain)) {
+                checks.add(check("kotlin", "ok", "Kotlin detected; Arcmutate Kotlin plugin configured."));
+            } else {
+                out.put("supported", false);
+                checks.add(check("kotlin", "refuse",
+                    "Kotlin sources or dependencies detected, but the Arcmutate Kotlin plugin (com.arcmutate:"
+                    + KOTLIN_PLUGIN + ") is not configured. This skill's setup does not add it."));
+                return out;
+            }
         }
 
         if (isMultiModule(root)) {
             checks.add(check("modules", "info",
-                "This pom declares <modules> — it's a multi-module project. PiTest needs configuring per module; scope this session to one module (re-run Doctor against that module's directory) if the root isn't where tests live."));
+                "This pom declares <modules> — it's a multi-module project. PiTest needs configuring per module; scope this session to one module (re-run Doctor with --module <path>) if the root isn't where tests live."));
         }
 
-        checks.add(check("packaging", "ok", "packaging: " + detectPackaging(root)));
+        checks.add(check("packaging", "ok", "packaging: " + safe(detectPackaging(root))));
 
         var javaVer = detectJavaVersion(root);
         if (javaVer == null) {
@@ -125,32 +190,152 @@ public class Doctor {
             return out;
         }
 
-        var pitestVersion = pitestPluginVersion(root);
-        if (pitestVersion == null) {
-            checks.add(check("pitest", "missing", "PiTest plugin not yet configured."));
-        } else if ("unspecified".equals(pitestVersion) || pitestVersion.startsWith("${") || pitestVersion.startsWith("dev")) {
-            checks.add(check("pitest", "warn",
-                "PiTest plugin configured but version cannot be determined. Ensure version >= " + MIN_PITEST + "."));
-        } else if (!isVersionAtLeast(pitestVersion, MIN_PITEST)) {
-            out.put("supported", false);
-            checks.add(check("pitest", "fail",
-                "PiTest " + pitestVersion + " is below the minimum required version " + MIN_PITEST + ". Please upgrade."));
-        } else {
-            checks.add(check("pitest", "configured", "PiTest " + pitestVersion + " configured."));
-        }
+        checkPitestMaven(chain, out, checks);
 
         if (detectSpring(root)) {
-            var c = check("spring", "info",
-                "Spring detected. ArcMutate adds Spring-aware mutation operators that catch patterns vanilla PiTest misses.");
-            c.put("recommend_arcmutate", true);
-            checks.add(c);
+            checks.add(check("spring", "info",
+                "Spring detected. The Arcmutate Spring plugin adds Spring-aware mutation operators."));
         }
 
         if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))) {
-            markConfigured(projectRoot);
+            markConfigured(scope, "maven");
         }
 
         return out;
+    }
+
+    /** Where a pitest-maven declaration sits, and the version written there (possibly null). */
+    record PitestDecl(String where, String version) {}
+
+    /**
+     * PiTest is invoked by its full coordinates, so a declaration in either build/plugins or
+     * build/pluginManagement applies — in this pom or an inherited one. A declaration that
+     * only exists inside a profile does not apply unless that profile is active.
+     */
+    static void checkPitestMaven(List<Element> chain, Map<String, Object> out, List<Map<String, Object>> checks) {
+        boolean active = false, profileOnly = false;
+        String version = null;
+        for (var pomRoot : chain) {
+            for (var where : List.of("build", "management")) {
+                for (var decl : pitestDecls(pomRoot)) {
+                    if (!where.equals(decl.where())) continue;
+                    active = true;
+                    if (version == null) version = decl.version();
+                }
+            }
+        }
+        if (!active) {
+            profileOnly = pitestDecls(chain.get(0)).stream().anyMatch(d -> "profile".equals(d.where()));
+        }
+
+        if (!active && !profileOnly) {
+            checks.add(check("pitest", "missing", "PiTest plugin not yet configured."));
+            return;
+        }
+        if (!active) {
+            checks.add(check("pitest", "warn",
+                "PiTest is only configured inside a Maven profile, so it does not apply unless that profile is active."));
+            return;
+        }
+
+        var resolved = resolveProperty(version, chain);
+        if (resolved == null || resolved.startsWith("${") || resolved.startsWith("dev")) {
+            checks.add(check("pitest", "warn",
+                "PiTest plugin configured but version cannot be determined. Ensure version >= " + MIN_PITEST + "."));
+        } else if (!isVersionAtLeast(resolved, MIN_PITEST)) {
+            out.put("supported", false);
+            checks.add(check("pitest", "fail",
+                "PiTest " + safe(resolved) + " is below the minimum required version " + MIN_PITEST + ". Please upgrade."));
+        } else {
+            checks.add(check("pitest", "configured", "PiTest " + safe(resolved) + " configured."));
+        }
+    }
+
+    static List<PitestDecl> pitestDecls(Element root) {
+        var result = new ArrayList<PitestDecl>();
+        for (var plugin : descendants(root, "plugin")) {
+            if (!"org.pitest".equals(text(findChild(plugin, "groupId")))
+                    || !"pitest-maven".equals(text(findChild(plugin, "artifactId")))) continue;
+            var path = pathBelowRoot(plugin.getParentNode(), root);
+            String where = null;
+            if (path.equals("build/plugins"))                         where = "build";
+            else if (path.equals("build/pluginManagement/plugins"))   where = "management";
+            else if (path.startsWith("profiles/profile/build/"))      where = "profile";
+            if (where != null) result.add(new PitestDecl(where, text(findChild(plugin, "version"))));
+        }
+        return result;
+    }
+
+    /** Slash-separated local names from just below the document element down to the given node. */
+    static String pathBelowRoot(Node node, Element root) {
+        var parts = new ArrayDeque<String>();
+        for (Node n = node; n != null && n != root && n.getNodeType() == Node.ELEMENT_NODE; n = n.getParentNode())
+            parts.addFirst(ln(n));
+        return String.join("/", parts);
+    }
+
+    /** Resolve a single ${property} reference against <properties> in this pom or its local parents. */
+    static String resolveProperty(String value, List<Element> chain) {
+        if (value == null) return null;
+        var m = Pattern.compile("^\\$\\{([^}]+)\\}$").matcher(value);
+        if (!m.matches()) return value;
+        for (var pomRoot : chain) {
+            var props = findChild(pomRoot, "properties");
+            if (props == null) continue;
+            var v = text(findChild(props, m.group(1)));
+            if (v != null) return v;
+        }
+        return value;
+    }
+
+    /**
+     * This pom followed by its parents, for as far as they can be found on disk. Follows
+     * <relativePath> (default ../pom.xml), never leaves the boundary directory, and stops
+     * at the first parent that is missing, unreadable, or not the artifact the child names.
+     */
+    static List<Element> pomChain(Element root, Path pom, Path boundary) {
+        var chain = new ArrayList<Element>();
+        chain.add(root);
+        var seen = new HashSet<Path>();
+        var current = pom;
+        var element = root;
+        for (int depth = 0; depth < MAX_PARENT_DEPTH; depth++) {
+            var parent = findChild(element, "parent");
+            if (parent == null) break;
+            var rel = "../pom.xml";
+            var relEl = findChild(parent, "relativePath");
+            if (relEl != null) {
+                rel = relEl.getTextContent().strip();
+                if (rel.isEmpty()) break;       // <relativePath/> means "do not look on disk"
+            }
+            try {
+                var candidate = current.getParent().resolve(rel).normalize();
+                if (Files.isDirectory(candidate)) candidate = candidate.resolve("pom.xml");
+                if (!Files.isRegularFile(candidate)) break;
+                var real = candidate.toRealPath();
+                if (!real.startsWith(boundary) || !seen.add(real)) break;
+                var parentRoot = parseXml(real).getDocumentElement();
+                var wanted = text(findChild(parent, "artifactId"));
+                if (wanted == null || !wanted.equals(text(findChild(parentRoot, "artifactId")))) break;
+                chain.add(parentRoot);
+                current = real;
+                element = parentRoot;
+            } catch (Exception e) {
+                break;
+            }
+        }
+        return chain;
+    }
+
+    static boolean hasKotlinPluginMaven(List<Element> chain) {
+        for (var pomRoot : chain) {
+            for (var name : List.of("dependency", "plugin")) {
+                for (var el : descendants(pomRoot, name)) {
+                    if (KOTLIN_PLUGIN.equals(text(findChild(el, "artifactId")))) return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ── Gradle detection ───────────────────────────────────────────────────────
@@ -160,30 +345,34 @@ public class Doctor {
     // stays "dumb and honest": an "unknown" status just means the AI should ask
     // or look closer, not that the check failed.
 
-    static Map<String, Object> detectGradle(Path projectRoot, Path buildFile,
+    static Map<String, Object> detectGradle(Scope scope, Path buildFile,
             Map<String, Object> out, List<Map<String, Object>> checks) throws IOException {
+        var projectRoot = scope.target();
         String text;
         try {
             text = Files.readString(buildFile);
         } catch (IOException e) {
             out.put("supported", false);
-            checks.add(check("build_file", "fail", "Cannot read " + buildFile.getFileName() + ": " + e.getMessage()));
+            checks.add(check("build_file", "fail", "Cannot read " + buildFile.getFileName() + "."));
             return out;
         }
         checks.add(check("build_file", "ok", buildFile.getFileName() + " found"));
 
         if (detectKotlinGradle(text, projectRoot)) {
-            out.put("supported", false);
-            var c = check("kotlin", "refuse",
-                "Kotlin sources or dependencies detected. Vanilla PiTest does not handle Kotlin well; ArcMutate provides first-class Kotlin support.");
-            c.put("recommend_arcmutate", true);
-            checks.add(c);
-            return out;
+            if (text.contains(KOTLIN_PLUGIN)) {
+                checks.add(check("kotlin", "ok", "Kotlin detected; Arcmutate Kotlin plugin configured."));
+            } else {
+                out.put("supported", false);
+                checks.add(check("kotlin", "refuse",
+                    "Kotlin sources or dependencies detected, but the Arcmutate Kotlin plugin (com.arcmutate:"
+                    + KOTLIN_PLUGIN + ") is not configured. This skill's setup does not add it."));
+                return out;
+            }
         }
 
         if (isMultiModuleGradle(projectRoot)) {
             checks.add(check("modules", "info",
-                "settings.gradle(.kts) declares subprojects. PiTest needs configuring per module; scope this session to one module if the root isn't where tests live."));
+                "settings.gradle(.kts) declares subprojects. PiTest needs configuring per module; scope this session to one module (re-run Doctor with --module <path>) if the root isn't where tests live."));
         }
 
         var javaVer = detectJavaVersionGradle(text);
@@ -217,7 +406,7 @@ public class Doctor {
             return out;
         }
 
-        var pitestVersion = pitestVersionGradle(text);
+        var pitestVersion = pitestVersionGradle(text, scope);
         if (pitestVersion == null) {
             checks.add(check("pitest", "missing", "PiTest gradle plugin not yet configured."));
         } else if ("unspecified".equals(pitestVersion) || pitestVersion.startsWith("$")
@@ -227,20 +416,18 @@ public class Doctor {
         } else if (!isVersionAtLeast(pitestVersion, MIN_PITEST)) {
             out.put("supported", false);
             checks.add(check("pitest", "fail",
-                "PiTest " + pitestVersion + " is below the minimum required version " + MIN_PITEST + ". Please upgrade."));
+                "PiTest " + safe(pitestVersion) + " is below the minimum required version " + MIN_PITEST + ". Please upgrade."));
         } else {
-            checks.add(check("pitest", "configured", "PiTest " + pitestVersion + " configured."));
+            checks.add(check("pitest", "configured", "PiTest " + safe(pitestVersion) + " configured."));
         }
 
         if (detectSpringGradle(text)) {
-            var c = check("spring", "info",
-                "Spring detected. ArcMutate adds Spring-aware mutation operators that catch patterns vanilla PiTest misses.");
-            c.put("recommend_arcmutate", true);
-            checks.add(c);
+            checks.add(check("spring", "info",
+                "Spring detected. The Arcmutate Spring plugin adds Spring-aware mutation operators."));
         }
 
         if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))) {
-            markConfigured(projectRoot);
+            markConfigured(scope, "gradle");
         }
 
         return out;
@@ -250,22 +437,16 @@ public class Doctor {
         if (text.contains("org.jetbrains.kotlin")) return true;
         if (Pattern.compile("\\bkotlin\\(\"(jvm|js|multiplatform|android)\"\\)").matcher(text).find()) return true;
         if (text.contains("kotlin-stdlib")) return true;
-        var src = projectRoot.resolve("src");
-        if (Files.isDirectory(src)) {
-            try (var walk = Files.walk(src)) {
-                if (walk.anyMatch(p -> p.toString().endsWith(".kt"))) return true;
-            }
-        }
-        return false;
+        return hasKotlinSources(projectRoot);
     }
 
     static String detectJavaVersionGradle(String text) {
         var patterns = List.of(
-            "sourceCompatibility\\s*=?\\s*JavaVersion\\.VERSION_(\\d+)",
-            "targetCompatibility\\s*=?\\s*JavaVersion\\.VERSION_(\\d+)",
-            "JavaLanguageVersion\\.of\\((\\d+)\\)",
-            "sourceCompatibility\\s*=?\\s*[\"'](\\d+)[\"']",
-            "sourceCompatibility\\s*=?\\s*(\\d+)\\b");
+            "sourceCompatibility\\s*=?\\s*JavaVersion\\.VERSION_(\\d{1,3})",
+            "targetCompatibility\\s*=?\\s*JavaVersion\\.VERSION_(\\d{1,3})",
+            "JavaLanguageVersion\\.of\\((\\d{1,3})\\)",
+            "sourceCompatibility\\s*=?\\s*[\"'](\\d{1,3})[\"']",
+            "sourceCompatibility\\s*=?\\s*(\\d{1,3})\\b");
         for (var p : patterns) {
             var m = Pattern.compile(p).matcher(text);
             if (m.find()) return m.group(1);
@@ -286,10 +467,38 @@ public class Doctor {
         return text.contains("org.springframework");
     }
 
-    static String pitestVersionGradle(String text) {
-        if (!text.contains("info.solidsoft.pitest")) return null;
+    /** null when the plugin is not applied; "unspecified" when it is but no pitestVersion can be read. */
+    static String pitestVersionGradle(String text, Scope scope) {
+        if (!text.contains("info.solidsoft.pitest") && !appliedViaCatalog(text, scope)) return null;
         var m = Pattern.compile("pitestVersion\\s*(?:=|\\.set\\()\\s*[\"']([^\"']+)[\"']").matcher(text);
         return m.find() ? m.group(1) : "unspecified";
+    }
+
+    /**
+     * True when the build file applies the plugin through a version-catalog alias, e.g.
+     * alias(libs.plugins.pitest) with pitest = { id = "info.solidsoft.pitest", ... } in
+     * gradle/libs.versions.toml (looked for from the build file's directory upwards).
+     */
+    static boolean appliedViaCatalog(String text, Scope scope) {
+        var entry = Pattern.compile(
+            "(?m)^\\s*([A-Za-z0-9_.-]+)\\s*=\\s*(?:\\{[^}\\n]*\\bid\\s*=\\s*)?\"info\\.solidsoft\\.pitest[\":]");
+        Path dir = scope.target();
+        for (int depth = 0; dir != null && depth <= MAX_PARENT_DEPTH; depth++, dir = dir.getParent()) {
+            try {
+                if (!dir.toRealPath().startsWith(scope.boundary())) break;
+                var catalog = dir.resolve("gradle").resolve("libs.versions.toml");
+                if (!Files.isRegularFile(catalog)) continue;
+                var m = entry.matcher(Files.readString(catalog));
+                while (m.find()) {
+                    var accessor = "libs.plugins." + m.group(1).replaceAll("[-_]", ".");
+                    if (Pattern.compile(Pattern.quote(accessor) + "\\b").matcher(text).find()) return true;
+                }
+                return false;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+        return false;
     }
 
     static boolean isMultiModuleGradle(Path projectRoot) throws IOException {
@@ -310,30 +519,67 @@ public class Doctor {
         return null;
     }
 
-    static void markConfigured(Path projectRoot) {
-        var marker = projectRoot.resolve(".arcmutate_configured");
-        if (!Files.exists(marker)) {
-            try {
-                Files.writeString(marker, "");
-            } catch (IOException ignored) {
-                // best-effort: absence just means the next run re-checks
+    // ── Marker file ────────────────────────────────────────────────────────────
+
+    /**
+     * Record that this project (or this module of it) is set up, so the skill can skip
+     * Doctor next time. Best-effort: if it cannot be written the next run simply re-checks.
+     * Never writes through a symlink.
+     */
+    static void markConfigured(Scope scope, String buildSystem) {
+        var marker = scope.root().resolve(MARKER);
+        try {
+            if (Files.isSymbolicLink(marker)) return;
+            var modules = new LinkedHashSet<String>();
+            String existing = null;
+            if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) > 65536) return;
+                existing = Files.readString(marker);
+                for (var line : existing.split("\\R")) {
+                    if (line.startsWith("module=") && line.length() > 7) modules.add(line.substring(7));
+                }
             }
+            if (scope.module() != null) modules.add(scope.module());
+
+            var sb = new StringBuilder("build_system=").append(buildSystem).append("\n");
+            for (var m : modules) sb.append("module=").append(m).append("\n");
+            if (!sb.toString().equals(existing)) Files.writeString(marker, sb.toString());
+        } catch (IOException | RuntimeException ignored) {
+            // best-effort: absence just means the next run re-checks
         }
     }
 
     // ── XML helpers ────────────────────────────────────────────────────────────
 
+    /** A pom never needs a DOCTYPE, so refuse one outright rather than try to neutralise it. */
     static Document parseXml(Path path) throws Exception {
         var factory = DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
         factory.setValidating(false);
-        try { factory.setFeature(
-            "http://apache.org/xml/features/nonvalidating/load-external-dtd", false); }
-        catch (Exception ignored) {}
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         var builder = factory.newDocumentBuilder();
         builder.setErrorHandler(null);
         builder.setEntityResolver((pub, sys) -> new InputSource(new StringReader("")));
         return builder.parse(path.toFile());
+    }
+
+    /** Describe a parse failure without repeating any text taken from the file. */
+    static String describe(Exception e) {
+        if (e instanceof SAXParseException s) {
+            if (String.valueOf(s.getMessage()).contains("DOCTYPE"))
+                return "it contains a DOCTYPE declaration, which is not allowed";
+            return "not well-formed XML at line " + s.getLineNumber() + ", column " + s.getColumnNumber();
+        }
+        return "not well-formed XML";
+    }
+
+    /** Limit text that came from a build file to a short, version-safe character set before echoing it. */
+    static String safe(String s) {
+        if (s == null) return null;
+        var t = s.length() > 40 ? s.substring(0, 40) : s;
+        return t.replaceAll("[^A-Za-z0-9._${}+\\-]", "?");
     }
 
     static String ln(Node n) {
@@ -382,35 +628,28 @@ public class Doctor {
     }
 
     static String normalizeJavaVersion(String raw) {
-        var m = Pattern.compile("\\d+").matcher(raw);
+        var m = Pattern.compile("\\d{1,3}").matcher(raw);
         return m.find() ? m.group() : null;
     }
 
+    /** JUnit 5 wins if it is present at all — projects migrating from JUnit 4 usually list both. */
     static String detectTestFramework(Element root) {
+        var found = new HashSet<String>();
         for (var dep : descendants(root, "dependency")) {
             var gid = text(findChild(dep, "groupId"));
             var aid = text(findChild(dep, "artifactId"));
             if (aid == null) aid = "";
-            if ("org.junit.jupiter".equals(gid) && aid.contains("junit-jupiter")) return "junit5";
-            if ("org.springframework.boot".equals(gid) && "spring-boot-starter-test".equals(aid)) return "junit5";
-            if ("junit".equals(gid) && "junit".equals(aid)) return "junit4";
-            if ("org.testng".equals(gid)) return "testng";
-            if ("org.spockframework".equals(gid)) return "spock";
+            if ("org.junit.jupiter".equals(gid) && aid.contains("junit-jupiter")) found.add("junit5");
+            if ("org.springframework.boot".equals(gid) && "spring-boot-starter-test".equals(aid)) found.add("junit5");
+            if ("junit".equals(gid) && "junit".equals(aid)) found.add("junit4");
+            if ("org.testng".equals(gid)) found.add("testng");
+            if ("org.spockframework".equals(gid)) found.add("spock");
+        }
+        for (var framework : List.of("junit5", "spock", "testng", "junit4")) {
+            if (found.contains(framework)) return framework;
         }
         return "unknown";
     }
-
-    static String pitestPluginVersion(Element root) {
-        for (var plugin : descendants(root, "plugin")) {
-            if ("org.pitest".equals(text(findChild(plugin, "groupId")))
-                    && "pitest-maven".equals(text(findChild(plugin, "artifactId")))) {
-                var version = text(findChild(plugin, "version"));
-                return version != null ? version : "unspecified";
-            }
-        }
-        return null;
-    }
-
 
     static boolean isVersionAtLeast(String version, String minimum) {
         var vParts = version.split("\\.");
@@ -443,13 +682,17 @@ public class Doctor {
         for (var plugin : descendants(root, "plugin")) {
             if ("kotlin-maven-plugin".equals(text(findChild(plugin, "artifactId")))) return true;
         }
+        return hasKotlinSources(projectRoot);
+    }
+
+    static boolean hasKotlinSources(Path projectRoot) throws IOException {
         var src = projectRoot.resolve("src");
-        if (Files.isDirectory(src)) {
-            try (var walk = Files.walk(src)) {
-                if (walk.anyMatch(p -> p.toString().endsWith(".kt"))) return true;
-            }
+        if (!Files.isDirectory(src)) return false;
+        try (var walk = Files.walk(src)) {
+            return walk.anyMatch(p -> p.toString().endsWith(".kt"));
+        } catch (UncheckedIOException e) {
+            return false;
         }
-        return false;
     }
 
     static boolean hasDefaultPackageClasses(Path projectRoot) throws IOException {
@@ -521,7 +764,18 @@ public class Doctor {
     }
 
     static String jsonStr(String s) {
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"")
-                       .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\"";
+        var sb = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '"'  -> sb.append("\\\"");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default   -> { if (c < 0x20) sb.append(String.format("\\u%04x", (int) c)); else sb.append(c); }
+            }
+        }
+        return sb.append("\"").toString();
     }
 }

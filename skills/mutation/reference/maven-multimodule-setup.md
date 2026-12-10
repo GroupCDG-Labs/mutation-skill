@@ -10,9 +10,9 @@ You should already have run `java Doctor.java "$PWD"` (the SKILL.md requires it 
 
 - `build_system == "maven"`
 - The `modules` check is present (`<modules>` found in the root pom) — that's what routes you here instead of `setup.md`.
-- Note any check with `recommend_arcmutate: true` — see *Contextual ArcMutate mention* in `setup.md`, same wording applies here.
+- The *Licence* section of `setup.md` applies here too.
 
-Ask the user which module they want mutation testing on (list the `<module>` entries from the root pom). Then re-run Doctor scoped to that module's directory: `java Doctor.java "$PWD/<module>"`. A module's own pom.xml has no `<modules>` element, so Doctor evaluates it exactly like a single-module project — confirm `supported: true` and `pitest.status == "missing"` there before continuing. If it's `configured`, route to the existing-pitest case in `refusals.md`.
+Ask the user which module they want mutation testing on (list the `<module>` entries from the root pom). Then re-run Doctor from the reactor root, scoped to that module: `java Doctor.java "$PWD" --module <module>`. Doctor examines the module's own pom.xml and follows its `<parent>` chain on disk, so it sees PiTest whether it is declared in the module or managed in a parent. Confirm `supported: true` and `pitest.status == "missing"` before continuing. If it's `configured` or `warn`, PiTest is already declared somewhere in that chain — route to the existing-pitest case in `refusals.md`.
 
 ## Versions — keep these in lockstep with the Maven and Gradle flows
 
@@ -53,7 +53,7 @@ Grep `PomEditor.java` for `VERSIONS` to confirm they haven't drifted since this 
    - **`-pl` doesn't resolve** — Maven matches `-pl` against the module's path or `groupId:artifactId`; use the exact string from the root pom's `<modules>` list.
    - **Missing upstream artifact** — if `-am` doesn't fully resolve a sibling dependency (e.g. it's normally pulled from a repo, not built locally), the user may need `mvn install` on the sibling first; surface this plainly rather than retrying blindly.
 
-8. On success, re-run `java Doctor.java "$PWD/<module>"` (scoped to the module directory, same as the preflight check) before saying anything to the user. Doctor will now see PiTest configured in that module's own pom.xml and write `.arcmutate_configured` inside the module directory itself — this is what lets future skill invocations against that module skip straight past the setup check. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up for `<module>`. Want to run a first mutation pass on your latest changes?"* Note in `recent.md`/`gradual.md` runs, this module still needs the `-pl <module> -am` scoping run from the reactor root.
+8. On success, re-run `java Doctor.java "$PWD" --module <module>` (same as the preflight check) before saying anything to the user. Doctor will now see PiTest configured — in the module's own pom.xml, or through the parent's `<pluginManagement>` if you centralized — and add a `module=<module>` line to `.arcmutate_configured` at the reactor root. That is what lets future skill invocations see which modules are set up and skip straight past the setup check. If Doctor reports `warn` instead (it could not determine the version), no marker is written; that's fine, it just means Doctor runs again next session. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up for `<module>`. Want to run a first mutation pass on your latest changes?"* Note in `recent.md`/`gradual.md` runs, this module still needs the `-pl <module> -am` scoping run from the reactor root.
 
 ## Hard rules
 

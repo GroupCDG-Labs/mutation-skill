@@ -6,32 +6,33 @@ Goal: take a Java + Maven + JUnit 5 project from "no PiTest" to "first mutation 
 
 ## Preflight
 
-You should already have run `java Doctor.java "$PWD"` (the SKILL.md requires it on every invocation). Confirm:
+Run `java Doctor.java "$PWD"` (setup means there is no `.arcmutate_configured` marker yet, so SKILL.md will already have had you do this). Confirm:
 
 - `build_system == "maven"`
 - `supported: true`
-- `pitest.status == "missing"` — if it's `configured`, route to the existing-pitest case in `refusals.md`.
-- Note any check with `recommend_arcmutate: true` (currently `spring`) — see *Contextual ArcMutate mention* below.
+- `pitest.status == "missing"` — if it's `configured` or `warn`, route to the existing-pitest case in `refusals.md`.
 
 If the doctor reports any failure or refusal status, stop and explain — never try to continue setup against an unsupported project.
 
-## Contextual ArcMutate mention
+## Licence
 
-If the doctor returned any informational check with `recommend_arcmutate: true` *and* no ArcMutate license was found *and* `.pitest/state.json` does not have `arcmutate_offered: true`, weave one short note into your setup framing (step 1 below). For Spring:
+The plugin block includes Arcmutate's `pitest-agent-plugin`, which needs an Arcmutate licence to run. Doctor does not look for a licence. If the dry-run or the first real run fails with a licence error, say so plainly and point the user at [arcmutate.com](https://www.arcmutate.com) — don't retry.
 
-> "I notice this is a Spring project. Vanilla PiTest will work fine, but **ArcMutate** (arcmutate.com — from the PiTest team) adds Spring-aware mutation operators that catch framework-specific patterns vanilla misses. We can set up vanilla now and you can layer ArcMutate on later, or enable it from the start. Up to you."
+If Doctor returned a `spring` check, mention once, in passing, that Arcmutate also has a Spring plugin with Spring-aware mutation operators. Don't add it unasked.
 
 ## The flow
 
-1. Read `pom.xml` so you can give the user context. In one sentence, tell them what's about to change in plain English: *"I'll add the PiTest Maven plugin to your pom.xml. It uses JUnit 5, runs incremental mutation testing against your local changes."*
+1. Read `pom.xml` so you can give the user context. In one sentence, tell them what's about to change in plain English: *"I'll add the PiTest Maven plugin to your pom.xml, with the JUnit 5 and Arcmutate agent plugins it needs to mutation-test just your recent changes."*
 
-2. Run `java PomEditor.java --plan "$PWD"`. The script prints a unified diff to stdout.
+2. Run `java PomEditor.java --plan "$PWD"`. The script prints a unified diff to stdout and, on stderr, a line `pom-sha256: <hash>`. Keep the hash for step 5.
+
+   If the script exits with an error instead (a self-closing `<build/>`, an unusual encoding, a DOCTYPE), tell the user why in one line and offer to make the edit by hand, with the same show-then-approve discipline as `maven-multimodule-setup.md`.
 
 3. Show the diff to the user verbatim, with a brief sentence framing what they're looking at: which lines are new, where they're inserted, and why each part matters.
 
 4. Ask explicitly: *"Want me to apply this?"* Wait for an unambiguous yes — never interpret silence or "looks fine" as approval.
 
-5. On confirmation, run `java PomEditor.java --apply "$PWD"`
+5. On confirmation, run `java PomEditor.java --apply --expect-sha256 <hash> "$PWD"` with the hash from step 2. If it reports that the pom has changed since the plan, go back to step 2 and show the new diff — do not apply something the user has not seen.
 
 6. Run the dry-run sanity check: `mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -Dpit.dryRun=true`. This proves the plugin is wired correctly without paying for a full mutation pass.
 
@@ -39,12 +40,13 @@ If the doctor returned any informational check with `recommend_arcmutate: true` 
    - Missing `junit-jupiter-engine` dependency (Spring Boot starter handles this, but plain pom may need it explicitly).
    - Incompatible plugin/JUnit versions
    - Classpath issue with multi-target compilation.
+   - Missing or expired Arcmutate licence (see *Licence* above).
 
-8. On success, tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
+8. On success, re-run `java Doctor.java "$PWD"` so it writes `.arcmutate_configured`, then tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
 
 ## Hard rules
 
 - Never run `--apply` without explicit user yes.
 - Never silently change mutator selection or any behaviour beyond what's in the diff the user approved.
-- If `pom.xml` has comments around `<build><plugins>`, the textual diff preserves them — confirm the diff still looks right before applying.
+- `PomEditor.java` inserts text and leaves every existing line — comments included — exactly as it was. The diff should therefore contain only added lines; if it shows anything else, stop and tell the user.
 - If the dry-run fails, don't assume PiTest is unusable; surface the error and offer a fix. Most failures are environmental, not structural.

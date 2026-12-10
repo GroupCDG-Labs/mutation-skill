@@ -6,12 +6,12 @@ There is no `GradleEditor.java` script, and there isn't going to be one. Gradle 
 
 ## Preflight
 
-You should already have run `java Doctor.java "$PWD"`. Confirm:
+You should already have run `java Doctor.java "$PWD"` (add `--module <subproject>` once you know which subproject is the target). Confirm:
 
 - `build_system == "gradle"`
 - `supported: true`
-- `pitest.status == "missing"` — if it's `configured`, route to the existing-pitest case in `refusals.md`.
-- Note any check with `recommend_arcmutate: true` (currently `spring`) — see *Contextual ArcMutate mention* in `setup.md`, same wording applies here.
+- `pitest.status == "missing"` — if it's `configured` or `warn`, route to the existing-pitest case in `refusals.md`. Doctor only reads the target build file and the version catalog, so a plugin applied from a convention plugin or a root `subprojects {}` block can still show as `missing` — read the root build file and `buildSrc`/`build-logic` before proposing to add it.
+- The *Licence* section of `setup.md` applies here too.
 - Note the `modules` check — if it's present, this project has subprojects declared in `settings.gradle(.kts)`. Ask which module the user wants mutation testing on before proceeding, and treat that module's `build.gradle` as the target file for everything below (root `build.gradle` only if they want it applied project-wide, e.g. via `subprojects {}` — read the root file first to see whether that pattern is already in use before proposing it).
 
 ## Versions — keep these in lockstep with the Maven flow
@@ -73,7 +73,7 @@ The minimum acceptable PiTest core version is `Doctor.java`'s `MIN_PITEST` const
    }
    ```
 
-   The `features` wiring is the Gradle equivalent of Maven's `-DextraFeatures="+recent, +agent"`: it reads a `-P` project property at invocation time so `recent.md`/`gradual.md` can pass features on the command line without editing the build file per run. If the project already has a `pitest {}` block or a `plugins {}` block, merge into the existing block rather than adding a second one.
+   The `features` wiring is the Gradle equivalent of Maven's `-DextraFeatures="+recent,+agent"`: it reads a `-P` project property at invocation time so `recent.md`/`gradual.md` can pass features on the command line without editing the build file per run. If the project already has a `pitest {}` block or a `plugins {}` block, merge into the existing block rather than adding a second one.
 
    Note: the exact property-assignment syntax (`=` vs `.set(...)`) depends on whether the installed plugin version exposes `Property<T>` fields or plain fields, and that's not something you can know for certain without trying it — see step 5.
 
@@ -92,7 +92,7 @@ The minimum acceptable PiTest core version is `Doctor.java`'s `MIN_PITEST` const
    - Missing `junit5PluginVersion` support in very old plugin versions — bump the `info.solidsoft.pitest` plugin version.
    - Test task not configured with `useJUnitPlatform()` — add it inside `tasks.test { }` / `tasks.named<Test>("test") { }`.
 
-8. On success, re-run `java Doctor.java "$PWD"` — or `java Doctor.java "$PWD/<module>"` if you scoped the edit to a subproject's own build file — before saying anything to the user. Doctor will now see PiTest configured and write `.arcmutate_configured` in that directory, which is what lets future skill invocations against this project (or module) skip straight past the setup check. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
+8. On success, re-run `java Doctor.java "$PWD"` — or `java Doctor.java "$PWD" --module <subproject>` if you scoped the edit to a subproject's own build file — before saying anything to the user. Doctor will now see PiTest configured and write `.arcmutate_configured` in `$PWD` (with a `module=<subproject>` line when scoped), which is what lets future skill invocations against this project (or module) skip straight past the setup check. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
 
 ## Hard rules
 

@@ -20,7 +20,7 @@ When claude is working on a change, mutation analysis is limited to only the cod
 - Claude Code
 - An Arcmutate Pro licence
 
-For Kotlin support, add the arcmutate kotlin plugin.
+Kotlin projects are supported once the Arcmutate Kotlin plugin (`com.arcmutate:pitest-kotlin-plugin`) is configured in the build; the skill's setup does not add that plugin for you.
 
 ## Install
 
@@ -37,7 +37,7 @@ In Claude Code, run these **two** commands:
 
 Both steps are required for plugins hosted on third-party GitHub repos — the first registers the repo so Claude Code knows where to fetch from, the second installs the plugin itself.
 
-Once installed, the `pitest` plugin contains the `mutation` skill, which auto-activates whenever you ask Claude about mutation testing, test quality, or PiTest. You can also invoke it manually with `/arcmutate:mutation`.
+Once installed, the `arcmutate` plugin contains the `mutation` skill, which auto-activates whenever you ask Claude about mutation testing, test quality, or PiTest. You can also invoke it manually with `/arcmutate:mutation`.
 
 To update: `/plugin update arcmutate`. To uninstall: `/plugin uninstall arcmutate`.
 
@@ -67,10 +67,12 @@ If gradual mode is run repeatedly, eventually all mutants will be analysed.
 
 ## How it works
 
-1. `Doctor.java` reports project state (build system, Java version, test framework, Kotlin/Spring detection, pitest config, ArcMutate license).
-2. If supported, for single-module Maven `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval. For multi-module Maven and for Gradle, Claude reads the relevant build file(s) itself (the target module's `pom.xml` and its parent chain, or `build.gradle`/`build.gradle.kts`) and proposes the equivalent change directly — these shapes vary too much project to project for a single script to handle safely.
+1. `Doctor.java` reports project state (build system, Java version, test framework, Kotlin/Spring detection, pitest config). It does not check for a licence; a missing licence shows up when PiTest first runs.
+2. If supported, for single-module Maven `PomEditor.java` proposes a `pom.xml` diff for the pitest plugin and waits for your approval. It only inserts at `project/build/plugins`, re-parses its own result before writing, and refuses to apply if the pom has changed since you saw the diff. For multi-module Maven and for Gradle, Claude reads the relevant build file(s) itself (the target module's `pom.xml` and its parent chain, or `build.gradle`/`build.gradle.kts`) and proposes the equivalent change directly — these shapes vary too much project to project for a single script to handle safely.
 3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage` (Maven) or `./gradlew pitest` (Gradle), scoped to your git diff.
 4. The skill surfaces one survivor in plain English and offers a fix as an Edit.
+
+Once a project is set up, Doctor writes a small `.arcmutate_configured` file in the project root recording the build system and, for multi-module builds, which modules are set up. The skill reads it to skip the checks next time. It contains nothing machine-specific, so you can commit it or ignore it as you prefer; delete it to force a fresh check.
 
 ## Manual Setup
 
@@ -82,18 +84,34 @@ For gradle builds, the config must accept a property called `extraFeatures` that
 
 ```
 .
-├── .claude-plugin/plugin.json       # plugin manifest
+├── .claude-plugin/
+│   ├── plugin.json                   # plugin manifest
+│   └── marketplace.json              # marketplace listing
 ├── README.md
-└── skills/
-    └── mutation/                     # the skill itself
-        ├── SKILL.md
-        ├── reference/                # on-demand docs
-        └── scripts/                  # Doctor.java, PomEditor.java
+├── skills/
+│   └── mutation/                     # the skill itself
+│       ├── SKILL.md
+│       ├── reference/                # on-demand docs
+│       └── scripts/                  # Doctor.java, PomEditor.java, Equivalent.java
+└── tests/
+    └── RunTests.java                 # tests for the scripts (not part of the installed skill's behaviour)
 ```
+
+## Development
+
+The scripts are single-file Java programs with no build tool. To test them, from the repository root:
+
+```
+java tests/RunTests.java
+```
+
+This launches each script the way the skill does, against fixture projects in a temp directory. It also checks that the versions quoted in the reference docs match `PomEditor.java`. CI runs it on Java 17 and 21, on Linux and Windows.
 
 ## Privacy
 
-All analysis runs locally via Maven/Gradle and pitest. Nothing leaves your machine unless you explicitly ask the skill to share a result as a public gist.
+All analysis runs locally via Maven/Gradle and pitest. The skill does not send your code or results anywhere, and it is instructed never to post them to external services. Your build tool downloads PiTest and the Arcmutate plugins from your configured repositories in the usual way.
+
+The scripts treat build files as untrusted input: they refuse XML with a DOCTYPE, never follow parent poms outside the repository, and only echo version-like values from a build file back to Claude.
 
 ## Contributing
 

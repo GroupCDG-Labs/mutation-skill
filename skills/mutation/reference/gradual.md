@@ -1,4 +1,4 @@
-# Run flow
+# Run flow — gradual, whole project
 
 Goal: run mutation testing, picking out the most interesting mutants across the whole project and surface ONE actionable surviving mutant with full framing.
 
@@ -8,7 +8,7 @@ This is a very efficient way to run mutation testing when the goal is to improve
 
 ## Preflight
 
-- Doctor must show `pitest.status == "configured"`.
+- The project (or module) must be set up: `.arcmutate_configured` covers it, or Doctor shows `pitest.status == "configured"` (or `warn` for a version it could not determine — see SKILL.md).
 - The project must compile cleanly (`mvn test-compile` for Maven, `./gradlew testClasses` for Gradle). If it doesn't, PiTest can't run; surface the compile error to the user first.
 
 ## The default flow
@@ -23,7 +23,7 @@ This is a very efficient way to run mutation testing when the goal is to improve
 
 4. Surface ONE actionable surviving mutant — use the **Picking the one mutant** and **Framing pattern** sections in SKILL.md. The full list is held back until the user asks.
 
-5. If no mutations are possible for the current changes, that is ok. Let the user know and take no further action.
+5. If there are no new mutants left to analyse and no survivors to report, that is ok — it means the whole project has been covered. Let the user know and take no further action.
 
 Framing: see **Framing pattern** in SKILL.md.
 

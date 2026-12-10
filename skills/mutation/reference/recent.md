@@ -1,4 +1,4 @@
-# Run flow
+# Run flow — recent changes
 
 Goal: run mutation testing for recent changes and surface ONE actionable surviving mutant with full framing.
 
@@ -6,7 +6,7 @@ This is a very efficient way to ensure new code is well tested.
 
 ## Preflight
 
-- Doctor must show `pitest.status == "configured"`.
+- The project (or module) must be set up: `.arcmutate_configured` covers it, or Doctor shows `pitest.status == "configured"` (or `warn` for a version it could not determine — see SKILL.md).
 - The project must compile cleanly (`mvn test-compile` for Maven, `./gradlew testClasses` for Gradle). If it doesn't, PiTest can't run; surface the compile error to the user first.
 
 ## The default flow
@@ -15,7 +15,7 @@ This is a very efficient way to ensure new code is well tested.
    - Maven: `mvn -q -Dverbosity=SILENT -DextraFeatures="+recent,+agent" test-compile org.pitest:pitest-maven:mutationCoverage`
    - Gradle: `./gradlew -q pitest -PextraFeatures="+recent,+agent"` (use `gradle` instead of `./gradlew` if there's no wrapper in the project)
 
-2. The pitest-agent-plugin will analyse any uncomitted changes, or the changes in the last commit if no uncommitted ones are present.
+2. The pitest-agent-plugin will analyse any uncommitted changes, or the changes in the last commit if no uncommitted ones are present.
 
 3. Pitest will write details of (up to) 30 interesting mutants to stdout preceded by <--, along with the test classes that cover them (if any)
 
