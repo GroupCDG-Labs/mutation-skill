@@ -10,15 +10,22 @@ import org.xml.sax.*;
  * Detect mutation-testing readiness of a Maven or Gradle Java project.
  * Emits JSON describing project state. Dumb-and-honest: no user-facing prose.
  *
- * Usage: java Doctor.java [PROJECT_ROOT] [--module RELATIVE_PATH]
+ * Usage: java Doctor.java [PROJECT_ROOT] [--module RELATIVE_PATH] [--style guided|expert]
  *
  * With --module, the module's own build file is the one examined (and, for Maven, its
  * local parent chain), while the marker file is still written in PROJECT_ROOT.
  *
- * When the project is supported and PiTest is configured, writes PROJECT_ROOT/.arcmutate_configured:
+ * When the project is supported, PiTest is configured and everything the run modes need is
+ * in place (the Arcmutate agent plugin; on Gradle also the extraFeatures property wiring),
+ * writes PROJECT_ROOT/.arcmutate_configured:
  *
  *   build_system=maven
+ *   style=expert                 (how results are presented: guided or expert)
  *   module=services/billing      (one line per module set up via --module; absent otherwise)
+ *
+ * The style is whatever --style says; otherwise whatever the marker already says; otherwise
+ * expert for a project that had PiTest configured before the skill ever wrote a marker.
+ * The skill passes --style guided after setting a project up from scratch.
  *
  * Text taken from build files is untrusted. Only values restricted to a version-safe
  * character set are ever echoed into the output.
@@ -33,25 +40,30 @@ public class Doctor {
     static final String MIN_PITEST = "1.25.1";
     static final String MARKER = ".arcmutate_configured";
     static final String KOTLIN_PLUGIN = "pitest-kotlin-plugin";
+    static final String AGENT_PLUGIN = "pitest-agent-plugin";
     static final int MAX_PARENT_DEPTH = 5;
 
     /** root: where the skill was invoked. target: the directory whose build file is examined. */
-    record Scope(Path root, Path target, String module, Path boundary) {}
+    record Scope(Path root, Path target, String module, Path boundary, String style) {}
 
     public static void main(String[] args) {
         try {
-            String rootArg = ".", module = null;
+            String rootArg = ".", module = null, style = null;
             for (int i = 0; i < args.length; i++) {
                 if (args[i].equals("--module")) {
                     if (i + 1 >= args.length) throw new IllegalArgumentException("--module needs a value");
                     module = args[++i];
+                } else if (args[i].equals("--style")) {
+                    if (i + 1 >= args.length || !STYLES.contains(args[i + 1]))
+                        throw new IllegalArgumentException("--style must be guided or expert");
+                    style = args[++i];
                 } else if (args[i].startsWith("--")) {
                     throw new IllegalArgumentException("unknown option " + args[i]);
                 } else {
                     rootArg = args[i];
                 }
             }
-            var scope = scope(Path.of(rootArg).toAbsolutePath().normalize(), module);
+            var scope = scope(Path.of(rootArg).toAbsolutePath().normalize(), module, style);
             System.out.println(toJson(detect(scope), 0));
         } catch (IllegalArgumentException e) {
             System.err.println("ERROR: " + e.getMessage());
@@ -62,9 +74,11 @@ public class Doctor {
         }
     }
 
-    static Scope scope(Path root, String module) throws IOException {
+    static final List<String> STYLES = List.of("guided", "expert");
+
+    static Scope scope(Path root, String module, String style) throws IOException {
         var boundary = boundary(root);
-        if (module == null) return new Scope(root, root, null, boundary);
+        if (module == null) return new Scope(root, root, null, boundary, style);
 
         if (module.isBlank() || module.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("--module must be a relative path inside the project root");
@@ -76,7 +90,7 @@ public class Doctor {
         var target = root.resolve(rel);
         if (!Files.isDirectory(target) || !target.toRealPath().startsWith(root.toRealPath()))
             throw new IllegalArgumentException("--module must name a directory inside the project root");
-        return new Scope(root, target, rel.toString().replace('\\', '/'), boundary);
+        return new Scope(root, target, rel.toString().replace('\\', '/'), boundary, style);
     }
 
     /** Parent poms and version catalogs are only read inside the repository (or, failing that, one level up). */
@@ -197,15 +211,16 @@ public class Doctor {
                 "Spring detected. The Arcmutate Spring plugin adds Spring-aware mutation operators."));
         }
 
-        if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))) {
-            markConfigured(scope, "maven");
+        if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))
+                && "ok".equals(statusOf(checks, "agent"))) {
+            markConfigured(scope, "maven", out);
         }
 
         return out;
     }
 
     /** Where a pitest-maven declaration sits, and the version written there (possibly null). */
-    record PitestDecl(String where, String version) {}
+    record PitestDecl(String where, String version, boolean agent) {}
 
     /**
      * PiTest is invoked by its full coordinates, so a declaration in either build/plugins or
@@ -213,13 +228,14 @@ public class Doctor {
      * only exists inside a profile does not apply unless that profile is active.
      */
     static void checkPitestMaven(List<Element> chain, Map<String, Object> out, List<Map<String, Object>> checks) {
-        boolean active = false, profileOnly = false;
+        boolean active = false, profileOnly = false, agent = false;
         String version = null;
         for (var pomRoot : chain) {
             for (var where : List.of("build", "management")) {
                 for (var decl : pitestDecls(pomRoot)) {
                     if (!where.equals(decl.where())) continue;
                     active = true;
+                    agent |= decl.agent();      // Maven merges plugin dependencies across declarations
                     if (version == null) version = decl.version();
                 }
             }
@@ -249,6 +265,16 @@ public class Doctor {
         } else {
             checks.add(check("pitest", "configured", "PiTest " + safe(resolved) + " configured."));
         }
+
+        if (agent) {
+            checks.add(check("agent", "ok", "Arcmutate agent plugin configured."));
+        } else {
+            boolean parentUnread = findChild(chain.get(chain.size() - 1), "parent") != null;
+            checks.add(check("agent", "missing",
+                "PiTest is configured without the Arcmutate agent plugin (com.arcmutate:" + AGENT_PLUGIN
+                + "), which the recent and gradual run modes need."
+                + (parentUnread ? " A parent pom that is not on disk could not be checked." : "")));
+        }
     }
 
     static List<PitestDecl> pitestDecls(Element root) {
@@ -261,7 +287,14 @@ public class Doctor {
             if (path.equals("build/plugins"))                         where = "build";
             else if (path.equals("build/pluginManagement/plugins"))   where = "management";
             else if (path.startsWith("profiles/profile/build/"))      where = "profile";
-            if (where != null) result.add(new PitestDecl(where, text(findChild(plugin, "version"))));
+            if (where == null) continue;
+            boolean agent = false;
+            var deps = findChild(plugin, "dependencies");
+            if (deps != null) {
+                for (var dep : descendants(deps, "dependency"))
+                    agent |= AGENT_PLUGIN.equals(text(findChild(dep, "artifactId")));
+            }
+            result.add(new PitestDecl(where, text(findChild(plugin, "version")), agent));
         }
         return result;
     }
@@ -421,13 +454,30 @@ public class Doctor {
             checks.add(check("pitest", "configured", "PiTest " + safe(pitestVersion) + " configured."));
         }
 
+        if (pitestVersion != null) {
+            if (text.contains(AGENT_PLUGIN) || catalogText(scope).contains(AGENT_PLUGIN)) {
+                checks.add(check("agent", "ok", "Arcmutate agent plugin configured."));
+            } else {
+                checks.add(check("agent", "missing",
+                    "PiTest is configured without the Arcmutate agent plugin (com.arcmutate:" + AGENT_PLUGIN
+                    + "), which the recent and gradual run modes need."));
+            }
+            if (text.contains("extraFeatures")) {
+                checks.add(check("extra_features", "ok", "The build reads the extraFeatures project property."));
+            } else {
+                checks.add(check("extra_features", "missing",
+                    "The build file does not read the extraFeatures project property, so -PextraFeatures would be ignored and a run would not be limited to recent or gradual mode."));
+            }
+        }
+
         if (detectSpringGradle(text)) {
             checks.add(check("spring", "info",
                 "Spring detected. The Arcmutate Spring plugin adds Spring-aware mutation operators."));
         }
 
-        if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))) {
-            markConfigured(scope, "gradle");
+        if (Boolean.TRUE.equals(out.get("supported")) && "configured".equals(statusOf(checks, "pitest"))
+                && "ok".equals(statusOf(checks, "agent")) && "ok".equals(statusOf(checks, "extra_features"))) {
+            markConfigured(scope, "gradle", out);
         }
 
         return out;
@@ -482,23 +532,27 @@ public class Doctor {
     static boolean appliedViaCatalog(String text, Scope scope) {
         var entry = Pattern.compile(
             "(?m)^\\s*([A-Za-z0-9_.-]+)\\s*=\\s*(?:\\{[^}\\n]*\\bid\\s*=\\s*)?\"info\\.solidsoft\\.pitest[\":]");
+        var m = entry.matcher(catalogText(scope));
+        while (m.find()) {
+            var accessor = "libs.plugins." + m.group(1).replaceAll("[-_]", ".");
+            if (Pattern.compile(Pattern.quote(accessor) + "\\b").matcher(text).find()) return true;
+        }
+        return false;
+    }
+
+    /** The nearest gradle/libs.versions.toml from the build file's directory upwards, or "" if none. */
+    static String catalogText(Scope scope) {
         Path dir = scope.target();
         for (int depth = 0; dir != null && depth <= MAX_PARENT_DEPTH; depth++, dir = dir.getParent()) {
             try {
                 if (!dir.toRealPath().startsWith(scope.boundary())) break;
                 var catalog = dir.resolve("gradle").resolve("libs.versions.toml");
-                if (!Files.isRegularFile(catalog)) continue;
-                var m = entry.matcher(Files.readString(catalog));
-                while (m.find()) {
-                    var accessor = "libs.plugins." + m.group(1).replaceAll("[-_]", ".");
-                    if (Pattern.compile(Pattern.quote(accessor) + "\\b").matcher(text).find()) return true;
-                }
-                return false;
+                if (Files.isRegularFile(catalog)) return Files.readString(catalog);
             } catch (IOException e) {
-                return false;
+                break;
             }
         }
-        return false;
+        return "";
     }
 
     static boolean isMultiModuleGradle(Path projectRoot) throws IOException {
@@ -526,24 +580,33 @@ public class Doctor {
      * Doctor next time. Best-effort: if it cannot be written the next run simply re-checks.
      * Never writes through a symlink.
      */
-    static void markConfigured(Scope scope, String buildSystem) {
+    static void markConfigured(Scope scope, String buildSystem, Map<String, Object> out) {
         var marker = scope.root().resolve(MARKER);
         try {
             if (Files.isSymbolicLink(marker)) return;
             var modules = new LinkedHashSet<String>();
-            String existing = null;
+            String existing = null, style = null;
             if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
                 if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) > 65536) return;
                 existing = Files.readString(marker);
                 for (var line : existing.split("\\R")) {
                     if (line.startsWith("module=") && line.length() > 7) modules.add(line.substring(7));
+                    if (line.startsWith("style=") && STYLES.contains(line.substring(6))) style = line.substring(6);
                 }
+                // A marker with no style line was written by a version that only had guided output.
+                if (style == null) style = "guided";
             }
+            if (scope.style() != null) style = scope.style();
+            // No marker yet and nothing said otherwise: PiTest was configured before this skill
+            // set anything up, so whoever configured it does not need the guided walkthrough.
+            if (style == null) style = "expert";
             if (scope.module() != null) modules.add(scope.module());
 
             var sb = new StringBuilder("build_system=").append(buildSystem).append("\n");
+            sb.append("style=").append(style).append("\n");
             for (var m : modules) sb.append("module=").append(m).append("\n");
             if (!sb.toString().equals(existing)) Files.writeString(marker, sb.toString());
+            out.put("output_style", style);
         } catch (IOException | RuntimeException ignored) {
             // best-effort: absence just means the next run re-checks
         }

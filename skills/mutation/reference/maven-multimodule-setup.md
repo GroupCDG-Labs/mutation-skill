@@ -12,7 +12,7 @@ You should already have run `java Doctor.java "$PWD"` (the SKILL.md requires it 
 - The `modules` check is present (`<modules>` found in the root pom) — that's what routes you here instead of `setup.md`.
 - The *Licence* section of `setup.md` applies here too.
 
-Ask the user which module they want mutation testing on (list the `<module>` entries from the root pom). Then re-run Doctor from the reactor root, scoped to that module: `java Doctor.java "$PWD" --module <module>`. Doctor examines the module's own pom.xml and follows its `<parent>` chain on disk, so it sees PiTest whether it is declared in the module or managed in a parent. Confirm `supported: true` and `pitest.status == "missing"` before continuing. If it's `configured` or `warn`, PiTest is already declared somewhere in that chain — route to the existing-pitest case in `refusals.md`.
+Ask the user which module they want mutation testing on (list the `<module>` entries from the root pom). Then re-run Doctor from the reactor root, scoped to that module: `java Doctor.java "$PWD" --module <module>`. Doctor examines the module's own pom.xml and follows its `<parent>` chain on disk, so it sees PiTest whether it is declared in the module or managed in a parent. Confirm `supported: true` and `pitest.status == "missing"` before continuing. If it's `configured` or `warn`, PiTest is already declared somewhere in that chain — use `adopt.md` instead of this flow.
 
 ## Versions — keep these in lockstep with the Maven and Gradle flows
 
@@ -30,7 +30,7 @@ Grep `PomEditor.java` for `VERSIONS` to confirm they haven't drifted since this 
 
 1. Read the target module's own `pom.xml`. Then walk up its `<parent>` chain (follow `<relativePath>` if set, otherwise the default `../pom.xml`) and read each parent pom too. You're looking for two things:
    - Does a parent already declare `<pluginManagement>` entries for other plugins, with the child poms referencing them **without** a `<version>`? That's a signal this reactor centralizes plugin versions in the parent.
-   - Does a parent already manage `pitest-maven` in particular (maybe a stale/older config)? If so, this isn't a fresh setup — treat it like the existing-pitest case in `refusals.md`, scoped to "the parent already governs this."
+   - Does a parent already manage `pitest-maven` in particular (maybe a stale/older config)? If so, this isn't a fresh setup — use `adopt.md`, bearing in mind that the parent already governs this.
 
 2. Decide where the edit goes, based on what you found — don't default to one without checking:
    - **Centralized convention already in use**: add the full `pitest-maven` block (version + `pitest-junit5-plugin` + `pitest-agent-plugin` dependencies, same shape as `PomEditor.java` produces — see its `buildPitestPluginLines`) to the parent's `<pluginManagement><plugins>`, and add a version-less `<plugin>` reference (just groupId/artifactId) to the module's own `<build><plugins>`.
@@ -53,7 +53,7 @@ Grep `PomEditor.java` for `VERSIONS` to confirm they haven't drifted since this 
    - **`-pl` doesn't resolve** — Maven matches `-pl` against the module's path or `groupId:artifactId`; use the exact string from the root pom's `<modules>` list.
    - **Missing upstream artifact** — if `-am` doesn't fully resolve a sibling dependency (e.g. it's normally pulled from a repo, not built locally), the user may need `mvn install` on the sibling first; surface this plainly rather than retrying blindly.
 
-8. On success, re-run `java Doctor.java "$PWD" --module <module>` (same as the preflight check) before saying anything to the user. Doctor will now see PiTest configured — in the module's own pom.xml, or through the parent's `<pluginManagement>` if you centralized — and add a `module=<module>` line to `.arcmutate_configured` at the reactor root. That is what lets future skill invocations see which modules are set up and skip straight past the setup check. If Doctor reports `warn` instead (it could not determine the version), no marker is written; that's fine, it just means Doctor runs again next session. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up for `<module>`. Want to run a first mutation pass on your latest changes?"* Note in `recent.md`/`gradual.md` runs, this module still needs the `-pl <module> -am` scoping run from the reactor root.
+8. On success, re-run `java Doctor.java "$PWD" --module <module> --style guided` (the preflight check, plus the guided output style for a project new to mutation testing) before saying anything to the user. Doctor will now see PiTest configured — in the module's own pom.xml, or through the parent's `<pluginManagement>` if you centralized — and add a `module=<module>` line to `.arcmutate_configured` at the reactor root. That is what lets future skill invocations see which modules are set up and skip straight past the setup check. If Doctor reports `warn` instead (it could not determine the version), no marker is written; that's fine, it just means Doctor runs again next session. Then tell the user setup is complete and offer the natural next step: *"PiTest is wired up for `<module>`. Want to run a first mutation pass on your latest changes?"* Note in `recent.md`/`gradual.md` runs, this module still needs the `-pl <module> -am` scoping run from the reactor root.
 
 ## Hard rules
 

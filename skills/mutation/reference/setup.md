@@ -10,7 +10,7 @@ Run `java Doctor.java "$PWD"` (setup means there is no `.arcmutate_configured` m
 
 - `build_system == "maven"`
 - `supported: true`
-- `pitest.status == "missing"` — if it's `configured` or `warn`, route to the existing-pitest case in `refusals.md`.
+- `pitest.status == "missing"` — if it's `configured` or `warn`, PiTest is already there: use `adopt.md` instead of this flow.
 
 If the doctor reports any failure or refusal status, stop and explain — never try to continue setup against an unsupported project.
 
@@ -42,11 +42,11 @@ If Doctor returned a `spring` check, mention once, in passing, that Arcmutate al
    - Classpath issue with multi-target compilation.
    - Missing or expired Arcmutate licence (see *Licence* above).
 
-8. On success, re-run `java Doctor.java "$PWD"` so it writes `.arcmutate_configured`, then tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
+8. On success, re-run `java Doctor.java "$PWD" --style guided` so it writes `.arcmutate_configured` with the guided output style (this project is new to mutation testing), then tell the user setup is complete and offer the natural next step: *"PiTest is wired up. Want to run a first mutation pass on your latest changes?"*
 
 ## Hard rules
 
 - Never run `--apply` without explicit user yes.
 - Never silently change mutator selection or any behaviour beyond what's in the diff the user approved.
-- `PomEditor.java` inserts text and leaves every existing line — comments included — exactly as it was. The diff should therefore contain only added lines; if it shows anything else, stop and tell the user.
+- `PomEditor.java` inserts text and leaves every existing line — comments included — exactly as it was. The diff should therefore contain only added lines. The one exception is a closing tag that shared its line with other markup (`<build><plugins></plugins></build>`): that line is shown split in two, with nothing lost. If the diff removes or alters anything else, stop and tell the user.
 - If the dry-run fails, don't assume PiTest is unusable; surface the error and offer a fix. Most failures are environmental, not structural.

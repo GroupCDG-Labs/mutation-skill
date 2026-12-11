@@ -65,6 +65,12 @@ In gradual mode the whole codebase is examined for mutants, but only a few are e
 
 If gradual mode is run repeatedly, eventually all mutants will be analysed.
 
+## Already using PiTest?
+
+The skill adopts an existing configuration rather than replacing it. It reads your PiTest and Arcmutate settings, leaves mutators, targets, thresholds and features exactly as they are, and proposes one addition: the `pitest-agent-plugin` dependency that the recent and gradual modes need (plus, on Gradle, the `extraFeatures` property wiring). You approve the diff before anything is written.
+
+Projects adopted this way get the **expert** output style: no tutorial, PiTest's own mutator names, and every survivor from the run in one table. Projects the skill sets up from scratch get the **guided** style: one survivor at a time, explained in plain English. Ask for the other style at any point; the choice is recorded in `.arcmutate_configured`.
+
 ## How it works
 
 1. `Doctor.java` reports project state (build system, Java version, test framework, Kotlin/Spring detection, pitest config). It does not check for a licence; a missing licence shows up when PiTest first runs.
@@ -72,11 +78,11 @@ If gradual mode is run repeatedly, eventually all mutants will be analysed.
 3. PiTest runs via `mvn test-compile org.pitest:pitest-maven:mutationCoverage` (Maven) or `./gradlew pitest` (Gradle), scoped to your git diff.
 4. The skill surfaces one survivor in plain English and offers a fix as an Edit.
 
-Once a project is set up, Doctor writes a small `.arcmutate_configured` file in the project root recording the build system and, for multi-module builds, which modules are set up. The skill reads it to skip the checks next time. It contains nothing machine-specific, so you can commit it or ignore it as you prefer; delete it to force a fresh check.
+Once a project is set up, Doctor writes a small `.arcmutate_configured` file in the project root recording the build system, the output style and, for multi-module builds, which modules are set up. The skill reads it to skip the checks next time. It contains nothing machine-specific, so you can commit it or ignore it as you prefer; delete it to force a fresh check.
 
 ## Manual Setup
 
-If you prefer, you can configure pitest yourself for your build. Ensure to configure the [pitest-agent-plugin](https://central.sonatype.com/artifact/com.arcmutate/pitest-agent-plugin).
+If you prefer, you can configure pitest yourself for your build. Ensure to configure the [pitest-agent-plugin](https://central.sonatype.com/artifact/com.arcmutate/pitest-agent-plugin). The skill checks for both of the requirements below before it will run, and offers to add whatever is missing.
 
 For gradle builds, the config must accept a property called `extraFeatures` that is used to set to pitest's `features` configuration.
 

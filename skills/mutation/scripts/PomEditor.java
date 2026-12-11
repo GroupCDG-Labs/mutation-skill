@@ -10,7 +10,8 @@ import org.w3c.dom.*;
 import org.xml.sax.*;
 
 /**
- * Insert the PiTest Maven plugin block into a single-module pom.xml.
+ * Insert the PiTest Maven plugin block into a single-module pom.xml, or (--add-agent) add
+ * only the Arcmutate agent plugin to a pitest-maven declaration that is already there.
  *
  * Two modes:
  *   --plan    print a unified diff to stdout and the pom's sha256 to stderr (no file changes)
@@ -18,11 +19,16 @@ import org.xml.sax.*;
  *             sha256 printed by --plan, so what gets written is exactly what was shown.
  *
  * Usage:
- *   java PomEditor.java --plan  [PROJECT_ROOT]
- *   java PomEditor.java --apply --expect-sha256 <HASH> [PROJECT_ROOT]
+ *   java PomEditor.java [--add-agent] --plan  [PROJECT_ROOT]
+ *   java PomEditor.java [--add-agent] --apply --expect-sha256 <HASH> [PROJECT_ROOT]
  *
- * The plugin is only ever inserted at project/build/plugins. The result is re-parsed and
- * checked before anything is printed or written; if the check fails nothing is written.
+ * Without --add-agent the pom must not mention pitest-maven, and the plugin is only ever
+ * inserted at project/build/plugins. With --add-agent the pom must already declare
+ * pitest-maven in its main <build> (plugins or pluginManagement); one <dependency> is added
+ * to that declaration and nothing else about it is touched.
+ *
+ * Either way the result is re-parsed and checked before anything is printed or written;
+ * if the check fails nothing is written.
  *
  * Exit codes: 0 success, 2 error
  */
@@ -32,6 +38,9 @@ public class PomEditor {
         "pitest_maven", "1.25.3",
         "pitest_junit5_plugin", "1.2.3",
         "arcmutate", "0.0.7");
+
+    static final String AGENT_GROUP    = "com.arcmutate";
+    static final String AGENT_ARTIFACT = "pitest-agent-plugin";
 
     /** A failure with a message that is safe to show as-is. */
     static class Fail extends RuntimeException {
@@ -51,7 +60,7 @@ public class PomEditor {
     }
 
     static void run(String[] args) throws Exception {
-        boolean plan = false, apply = false;
+        boolean plan = false, apply = false, addAgent = false;
         String projectRootStr = ".";
         String expected = null;
 
@@ -59,6 +68,7 @@ public class PomEditor {
             switch (args[i]) {
                 case "--plan"  -> plan = true;
                 case "--apply" -> apply = true;
+                case "--add-agent" -> addAgent = true;
                 case "--expect-sha256" -> {
                     if (i + 1 >= args.length) throw new Fail("--expect-sha256 needs a value");
                     expected = args[++i];
@@ -90,11 +100,19 @@ public class PomEditor {
         try { doc = parseXml(bytes); }
         catch (Exception e) { throw new Fail("pom.xml cannot be parsed: " + describe(e)); }
 
-        if (pitestCount(doc.getDocumentElement()) > 0)
-            throw new Fail("pitest-maven plugin already configured. Manual upgrade required for v1.");
-
-        var newText = insertIntoPom(pomText);
-        validate(newText, charset);
+        int existing = pitestCount(doc.getDocumentElement());
+        String newText;
+        if (addAgent) {
+            if (existing == 0)
+                throw new Fail("pitest-maven is not configured in this pom. Run without --add-agent to add the full plugin block.");
+            newText = addAgentDependency(pomText, doc.getDocumentElement());
+            validateAgent(newText, charset, existing);
+        } else {
+            if (existing > 0)
+                throw new Fail("pitest-maven plugin already configured. Use --add-agent to add only the Arcmutate agent plugin; any other change to an existing configuration is a manual edit.");
+            newText = insertIntoPom(pomText);
+            validate(newText, charset);
+        }
 
         if (plan) {
             System.out.print(unifiedDiff(
@@ -267,39 +285,49 @@ public class PomEditor {
 
     static String insertIntoPom(String pomText) {
         var ins  = findInsertion(pomText);
-        var eol  = pomText.contains("\r\n") ? "\r\n" : "\n";
         var unit = ins.indentUnit();
-        int pos  = ins.closeTagStart();
+        return insertBefore(pomText, ins.closeTagStart(), unit, inner -> {
+            var block = new ArrayList<String>();
+            switch (ins.mode()) {
+                case APPEND_TO_PLUGINS -> block.addAll(buildPitestPluginLines(inner, unit));
+                case CREATE_PLUGINS_IN_BUILD -> {
+                    block.add(inner + "<plugins>");
+                    block.addAll(buildPitestPluginLines(inner + unit, unit));
+                    block.add(inner + "</plugins>");
+                }
+                case CREATE_BUILD_IN_PROJECT -> {
+                    block.add(inner + "<build>");
+                    block.add(inner + unit + "<plugins>");
+                    block.addAll(buildPitestPluginLines(inner + unit + unit, unit));
+                    block.add(inner + unit + "</plugins>");
+                    block.add(inner + "</build>");
+                }
+            }
+            return block;
+        });
+    }
 
-        var prefix      = linePrefix(pomText, pos);
+    /**
+     * Insert lines as the last children of the element whose closing tag starts at
+     * closeTagStart. The block is built from the indentation those children should have.
+     * Nothing already in the file is altered.
+     */
+    static String insertBefore(String pomText, int closeTagStart, String unit,
+            java.util.function.Function<String, List<String>> blockFor) {
+        var eol         = pomText.contains("\r\n") ? "\r\n" : "\n";
+        var prefix      = linePrefix(pomText, closeTagStart);
         boolean ownLine = prefix.isBlank();
         var closeIndent = ownLine ? prefix : leadingWs(prefix);
-        var inner       = closeIndent + unit;
-
-        var block = new ArrayList<String>();
-        switch (ins.mode()) {
-            case APPEND_TO_PLUGINS -> block.addAll(buildPitestPluginLines(inner, unit));
-            case CREATE_PLUGINS_IN_BUILD -> {
-                block.add(inner + "<plugins>");
-                block.addAll(buildPitestPluginLines(inner + unit, unit));
-                block.add(inner + "</plugins>");
-            }
-            case CREATE_BUILD_IN_PROJECT -> {
-                block.add(inner + "<build>");
-                block.add(inner + unit + "<plugins>");
-                block.addAll(buildPitestPluginLines(inner + unit + unit, unit));
-                block.add(inner + unit + "</plugins>");
-                block.add(inner + "</build>");
-            }
-        }
+        var block       = blockFor.apply(closeIndent + unit);
 
         // Closing tag on its own line: put the block on the lines above it.
         // Closing tag sharing a line with other markup: break the line just before it.
         if (ownLine) {
-            int lineStart = pos - prefix.length();
+            int lineStart = closeTagStart - prefix.length();
             return pomText.substring(0, lineStart) + String.join(eol, block) + eol + pomText.substring(lineStart);
         }
-        return pomText.substring(0, pos) + eol + String.join(eol, block) + eol + closeIndent + pomText.substring(pos);
+        return pomText.substring(0, closeTagStart) + eol + String.join(eol, block) + eol + closeIndent
+             + pomText.substring(closeTagStart);
     }
 
     static List<String> buildPitestPluginLines(String ind, String unit) {
@@ -307,7 +335,7 @@ public class PomEditor {
         var i1 = ind + unit;
         var i2 = i1 + unit;
         var i3 = i2 + unit;
-        return List.of(
+        var lines = new ArrayList<String>(List.of(
             ind + "<plugin>",
             i1  + "<groupId>org.pitest</groupId>",
             i1  + "<artifactId>pitest-maven</artifactId>",
@@ -317,14 +345,112 @@ public class PomEditor {
             i3  + "<groupId>org.pitest</groupId>",
             i3  + "<artifactId>pitest-junit5-plugin</artifactId>",
             i3  + "<version>" + v.get("pitest_junit5_plugin") + "</version>",
-            i2  + "</dependency>",
-            i2  + "<dependency>",
-            i3  + "<groupId>com.arcmutate</groupId>",
-            i3  + "<artifactId>pitest-agent-plugin</artifactId>",
-            i3  + "<version>" + v.get("arcmutate") + "</version>",
-            i2  + "</dependency>",
-            i1  + "</dependencies>",
-            ind + "</plugin>");
+            i2  + "</dependency>"));
+        lines.addAll(agentDependencyLines(i2, unit));
+        lines.add(i1  + "</dependencies>");
+        lines.add(ind + "</plugin>");
+        return lines;
+    }
+
+    static List<String> agentDependencyLines(String ind, String unit) {
+        return List.of(
+            ind + "<dependency>",
+            ind + unit + "<groupId>" + AGENT_GROUP + "</groupId>",
+            ind + unit + "<artifactId>" + AGENT_ARTIFACT + "</artifactId>",
+            ind + unit + "<version>" + VERSIONS.get("arcmutate") + "</version>",
+            ind + "</dependency>");
+    }
+
+    // ── Adding the agent plugin to an existing configuration ───────────────────
+
+    static final Set<String> MAIN_PLUGIN_PARENTS =
+        Set.of("project/build/plugins", "project/build/pluginManagement/plugins");
+
+    /**
+     * Add the agent plugin as a dependency of the pom's existing pitest-maven declaration.
+     *
+     * The DOM says which <plugin> is the right one; the tag scan says where it is in the
+     * text. Both list <plugin> elements in document order, so the n-th of one is the n-th of
+     * the other. If the pom declares pitest-maven in both plugins and pluginManagement, the
+     * declaration that already has <dependencies> is used, then the pluginManagement one.
+     */
+    static String addAgentDependency(String pomText, Element root) {
+        if (agentCount(root) > 0)
+            throw new Fail("the Arcmutate agent plugin (" + AGENT_ARTIFACT + ") is already declared in this pom.");
+
+        var domPlugins = new ArrayList<Element>();
+        var all = root.getElementsByTagName("*");
+        for (int i = 0; i < all.getLength(); i++)
+            if ("plugin".equals(ln(all.item(i)))) domPlugins.add((Element) all.item(i));
+
+        var tags = scanTags(pomText);
+        var pluginTags = new ArrayList<Integer>();
+        for (int i = 0; i < tags.size(); i++)
+            if (!tags.get(i).close() && tags.get(i).name().equals("plugin")) pluginTags.add(i);
+        if (domPlugins.size() != pluginTags.size())
+            throw new Fail("could not match the pom's structure to its text; edit it by hand.");
+
+        int chosen = -1, chosenRank = -1;
+        for (int i = 0; i < domPlugins.size(); i++) {
+            var plugin = domPlugins.get(i);
+            var parent = pathTo(plugin.getParentNode());
+            if (!isPitestPlugin(plugin) || !MAIN_PLUGIN_PARENTS.contains(parent)) continue;
+            int rank = (findChild(plugin, "dependencies") != null ? 2 : 0) + (parent.contains("pluginManagement") ? 1 : 0);
+            if (rank > chosenRank) { chosen = i; chosenRank = rank; }
+        }
+        if (chosen < 0)
+            throw new Fail("pitest-maven is declared in this pom, but not in its main <build> section (it may be inside a profile). Edit the pom by hand.");
+
+        var open = tags.get(pluginTags.get(chosen));
+        Tag pluginClose = null, depsClose = null;
+        for (int j = pluginTags.get(chosen) + 1; j < tags.size() && pluginClose == null; j++) {
+            var t = tags.get(j);
+            if (t.path().equals(open.path() + "/dependencies")) {
+                if (t.selfClosing())
+                    throw new Fail("the pitest-maven plugin has a self-closing <dependencies/> element. Expand it to an open/close pair, or edit the pom by hand.");
+                if (t.close() && depsClose == null) depsClose = t;
+            }
+            if (t.close() && t.path().equals(open.path())) pluginClose = t;
+        }
+        if (open.selfClosing() || pluginClose == null)
+            throw new Fail("could not find the end of the pitest-maven plugin declaration; edit the pom by hand.");
+
+        var unit = indentUnit(pomText, tags);
+        if (depsClose != null)
+            return insertBefore(pomText, depsClose.start(), unit, inner -> agentDependencyLines(inner, unit));
+        return insertBefore(pomText, pluginClose.start(), unit, inner -> {
+            var block = new ArrayList<String>();
+            block.add(inner + "<dependencies>");
+            block.addAll(agentDependencyLines(inner + unit, unit));
+            block.add(inner + "</dependencies>");
+            return block;
+        });
+    }
+
+    /**
+     * Re-parse and confirm: the same number of pitest-maven declarations as before, and
+     * exactly one agent dependency, sitting in the <dependencies> of a pitest-maven plugin
+     * in the main build.
+     */
+    static void validateAgent(String newText, Charset charset, int pitestBefore) {
+        Document doc;
+        try { doc = parseXml(newText.getBytes(charset)); }
+        catch (Exception e) {
+            throw new Fail("the proposed pom.xml would not be well-formed; nothing was written. Edit the pom by hand.");
+        }
+        var root = doc.getDocumentElement();
+        var all  = root.getElementsByTagName("*");
+        boolean placed = false;
+        for (int i = 0; i < all.getLength(); i++) {
+            var n = all.item(i);
+            if (!isAgentDependency(n)) continue;
+            var deps   = n.getParentNode();
+            var plugin = deps.getParentNode();
+            placed = "dependencies".equals(ln(deps)) && plugin != null && isPitestPlugin(plugin)
+                  && MAIN_PLUGIN_PARENTS.contains(pathTo(plugin.getParentNode()));
+        }
+        if (pitestCount(root) != pitestBefore || agentCount(root) != 1 || !placed)
+            throw new Fail("could not add the agent plugin to the pitest-maven declaration safely; nothing was written. Edit the pom by hand.");
     }
 
     /**
@@ -483,6 +609,21 @@ public class PomEditor {
         var plugin = (Element) n;
         return "org.pitest".equals(text(findChild(plugin, "groupId")))
             && "pitest-maven".equals(text(findChild(plugin, "artifactId")));
+    }
+
+    static boolean isAgentDependency(Node n) {
+        if (n.getNodeType() != Node.ELEMENT_NODE || !"dependency".equals(ln(n))) return false;
+        var dep = (Element) n;
+        return AGENT_GROUP.equals(text(findChild(dep, "groupId")))
+            && AGENT_ARTIFACT.equals(text(findChild(dep, "artifactId")));
+    }
+
+    static int agentCount(Element root) {
+        var all = root.getElementsByTagName("*");
+        int count = 0;
+        for (int i = 0; i < all.getLength(); i++)
+            if (isAgentDependency(all.item(i))) count++;
+        return count;
     }
 
     static int pitestCount(Element root) {

@@ -40,9 +40,7 @@ When the doctor reports an unsupported project state, use these phrasings (or cl
 
 ## PiTest already configured
 
-> "PiTest is already configured in your [pom.xml / build.gradle]. v1 of this skill doesn't auto-upgrade existing configurations because it can't safely make assumptions about your customisations. Two options: I can show you what the skill *would* add to a fresh project (so you can manually merge what you want), or you can keep your current setup and I'll work alongside it for triage and TDD."
-
-**Next step**: offer the fresh-diff-for-manual-merge or proceed-as-is.
+Not a refusal. An existing configuration is adopted as it stands: follow `adopt.md`, which adds only the Arcmutate agent plugin (and, on Gradle, the `extraFeatures` wiring) and changes nothing else. If Doctor's `agent` and `extra_features` checks are already `ok`, there is nothing to do but run.
 
 ## PiTest configured only inside a Maven profile
 

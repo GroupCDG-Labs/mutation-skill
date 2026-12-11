@@ -1,12 +1,13 @@
 # Run flow — recent changes
 
-Goal: run mutation testing for recent changes and surface ONE actionable surviving mutant with full framing.
+Goal: run mutation testing for recent changes and report the survivors in the project's output style (see *Output style* in SKILL.md).
 
 This is a very efficient way to ensure new code is well tested.
 
 ## Preflight
 
-- The project (or module) must be set up: `.arcmutate_configured` covers it, or Doctor shows `pitest.status == "configured"` (or `warn` for a version it could not determine — see SKILL.md).
+- The project (or module) must be set up: `.arcmutate_configured` covers it, or Doctor shows `pitest.status == "configured"` (or `warn` for a version it could not determine — see SKILL.md) with `agent: ok`.
+- On Gradle, Doctor's `extra_features` check must be `ok`. If it is `missing`, the build would ignore `-PextraFeatures` and run its own full configuration — follow `adopt.md` first.
 - The project must compile cleanly (`mvn test-compile` for Maven, `./gradlew testClasses` for Gradle). If it doesn't, PiTest can't run; surface the compile error to the user first.
 
 ## The default flow
@@ -19,18 +20,18 @@ This is a very efficient way to ensure new code is well tested.
 
 3. Pitest will write details of (up to) 30 interesting mutants to stdout preceded by <--, along with the test classes that cover them (if any)
 
-4. Surface ONE actionable surviving mutant — use the **Picking the one mutant** and **Framing pattern** sections in SKILL.md. The full list is held back until the user asks.
+4. Report the result in the project's output style:
+   - **Guided** — surface ONE actionable surviving mutant, using the **Picking the one mutant** and **Framing pattern** sections in SKILL.md. The full list is held back until the user asks.
+   - **Expert** — one table of every reported survivor, in the order PiTest printed them, with the mutator names as printed; then stop and let the user choose.
 
 5. If no mutations are possible for the current changes, that is ok. Let the user know and take no further action.
 
-Framing: see **Framing pattern** in SKILL.md.
-
 ## Things never to do
 
-- Dump the full survivor list on first contact.
+- In guided style, dump the full survivor list on first contact.
 - Tell the user "open `target/pit-reports/.../index.html`" — the chat is the primary interface.
 
-## When the user wants more
+## When the user wants more (guided style)
 
 If they ask "what else?" or "show me everything," return the full list — but still with framing:
 
